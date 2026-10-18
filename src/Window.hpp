@@ -1,7 +1,7 @@
 /*
 Window.hpp
 Window保存光标位置和正文的可见区域,根据Buffer的行数和行长限制移动范围.
-移动只改变光标和视口,文件内容的修改由Buffer完成.
+移动只改变*光标和视口*,文件内容的修改由Buffer完成.
 */
 #ifndef MINIVIM_WINDOW_HPP
 #define MINIVIM_WINDOW_HPP
@@ -22,9 +22,9 @@ public:
     void EnsureCursorVisible(const Buffer& buffer);
 
     //allow_line_end为true时允许停在最后一个字符之后,供插入模式使用
-    void SetCursor(const Buffer& buffer, Position position, bool allow_line_end);
-    const Position& GetCursor() const ;
-    const Viewport& GetViewport() const ;
+    void SetCursor(const Buffer& buffer, Position position, bool allow_line_end);//设置光标到指定位置
+    const Position& GetCursor() const ;//获取当前光标位置
+    const Viewport& GetViewport() const ;//起始行，起始列等滚动偏移信息
 
 private:
     void MoveLeft(const Buffer& buffer, size_t count);

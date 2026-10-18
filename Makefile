@@ -1,4 +1,5 @@
 TARGET := code
+
 BUILD_DIR := build
 
 SOURCES := $(wildcard src/*.cpp)

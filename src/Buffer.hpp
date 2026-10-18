@@ -15,12 +15,12 @@ Buffer即缓冲区.在我们的MiniVim中,Buffer是用来存储文件的实际�
 */
 public:
     explicit Buffer(const std::filesystem::path& path = {});
-    explicit Buffer(std::vector<std::string> lines, std::filesystem::path path = {});
+    explicit Buffer(std::vector<std::string> lines, std::filesystem::path path = {});//构造函数
 
     std::size_t GetLineCount() const;
-    const std::string& GetLineAt(std::size_t row) const;
-    std::string GetDisplayName() const;
-    bool IsModified() const ;
+    const std::string& GetLineAt(std::size_t row) const;//返回引用
+    std::string GetDisplayName() const;//获取当前Buffer的显示名称,即文件名或[No Name]
+    bool IsModified() const ;//判断当前Buffer是否被修改过,即是否需要保存
 
     void InsertCharacter(std::size_t row, std::size_t column, char value);
     void EraseCharacter(std::size_t row, std::size_t column);
@@ -34,6 +34,7 @@ private:
 
     std::vector<std::string> lines_; //文件每行的字符内容,不包含末尾换行符
     std::filesystem::path path_;    //打开文件的路径
+    bool is_modified_ = false;      //文件是否被修改过,即是否需要保存
 };
 
 } // namespace sjtu

@@ -17,7 +17,7 @@ struct Position {
 };
 
 struct ScreenSize {
-    //终端的总行数和总列数,包括底部用于显示命令或提示的那一行
+    //终端的*总*行数和*总*列数,包括底部用于显示命令或提示的那一行
     size_t rows_{0};
     size_t columns_{0};
 };

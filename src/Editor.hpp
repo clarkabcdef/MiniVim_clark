@@ -29,7 +29,7 @@ public:
     bool IsRunning() const noexcept;
 
 private:
-    //屏幕刷新,生成新的一帧,在Run循环中第一个调用
+    //屏幕刷新,生成新的一*帧*,在Run循环中第一个调用
     void RefreshScreen();
 
     //总执行逻辑,根据Key和Mode分发给下属函数来处理
