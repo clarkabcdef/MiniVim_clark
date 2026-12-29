@@ -70,6 +70,12 @@ private:
     void LeaveCommandLine();
     bool SaveBuffer(const std::filesystem::path& path = {});
 
+    //搜索
+    void ExecuteSearchPrompt();
+    bool SearchFromCursor(char direction, const std::string& pattern, std::size_t count);
+    bool IsSearching() const noexcept { return searching_; }
+    char GetCommandPrefix() const noexcept { return searching_ ? search_prefix_ : ':'; }
+
     //Advanced专用
     void EnterVisual();
     void LeaveVisual();
@@ -116,6 +122,11 @@ private:
     std::string command_; //命令行模式下已经输入的内容,不含开头的冒号
     std::string message_; //底部的提示或错误信息
     bool running_{true}; //设为false后结束主循环
+
+    bool searching_{false}; //当前命令行输入是搜索串而不是:命令
+    char search_prefix_{'/'};
+    std::string search_pattern_{};
+    char search_direction_{'/'};
 
     RegisterFile registers_{}; //寄存器
     std::map<char, Position> marks_{}; //m/` 设置的标记

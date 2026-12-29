@@ -298,6 +298,17 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
         case ':':
             action.kind_ = ActionKind::EnterCommandLine;
             break;
+        case '/':
+        case '?':
+            action.kind_ = ActionKind::EnterSearch;
+            action.character_ = value;
+            break;
+        case 'n':
+            action.kind_ = ActionKind::NextSearch;
+            break;
+        case 'N':
+            action.kind_ = ActionKind::PreviousSearch;
+            break;
         case 'r':
             prefix_ = Prefix::Replace;
             return {};

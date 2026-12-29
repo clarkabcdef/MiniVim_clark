@@ -59,7 +59,7 @@ void Editor::RefreshScreen() {
     window_.Resize(terminal_.GetScreenSize());
     window_.EnsureCursorVisible(buffer_);
 
-    RenderState state{mode_, command_, message_, visual_anchor_};
+    RenderState state{mode_, command_, message_, visual_anchor_, GetCommandPrefix()};
     terminal_.WriteOutput(renderer_.Render(buffer_, window_, state));
 }
 
@@ -171,9 +171,31 @@ void Editor::Execute(const EditorAction& action) {
         if (mode_ == Mode::Visual) {
             LeaveVisual();
         }
+        searching_ = false;
         mode_ = Mode::CommandLine;
         command_.clear();
         message_.clear();
+        return;
+    case ActionKind::EnterSearch:
+        if (mode_ == Mode::Visual) {
+            LeaveVisual();
+        }
+        searching_ = true;
+        search_prefix_ = action.character_.value_or('/');
+        mode_ = Mode::CommandLine;
+        command_.clear();
+        message_.clear();
+        return;
+    case ActionKind::NextSearch:
+        if (!search_pattern_.empty()) {
+            SearchFromCursor(search_direction_, search_pattern_, action.count_.value_or(1));
+        }
+        return;
+    case ActionKind::PreviousSearch:
+        if (!search_pattern_.empty()) {
+            const char direction = search_direction_ == '/' ? '?' : '/';
+            SearchFromCursor(direction, search_pattern_, action.count_.value_or(1));
+        }
         return;
     case ActionKind::EnterVisual:
         EnterVisual();
@@ -420,11 +442,21 @@ void Editor::ReplayInsertSession() {
 
 void Editor::HandleCommandLine(KeyEvent key) {
     if (key.code_ == KeyCode::Escape) {
-        LeaveCommandLine();
+        if (searching_) {
+            searching_ = false;
+            command_.clear();
+            mode_ = Mode::Normal;
+        } else {
+            LeaveCommandLine();
+        }
         return;
     }
     if (key.code_ == KeyCode::Enter) {
-        ExecuteCommandLine();
+        if (searching_) {
+            ExecuteSearchPrompt();
+        } else {
+            ExecuteCommandLine();
+        }
         return;
     }
     if (key.code_ == KeyCode::Backspace || key.code_ == KeyCode::Delete) {
@@ -488,7 +520,82 @@ void Editor::ExecuteCommandLine() {
 
 void Editor::LeaveCommandLine() {
     mode_ = Mode::Normal;
+    searching_ = false;
     command_.clear();
+}
+
+void Editor::ExecuteSearchPrompt() {
+    const std::string pattern = command_;
+    const char direction = search_prefix_;
+
+    searching_ = false;
+    mode_ = Mode::Normal;
+    command_.clear();
+
+    if (pattern.empty()) {
+        if (search_pattern_.empty()) {
+            return; //没有旧串,失败
+        }
+    } else {
+        search_pattern_ = pattern;
+    }
+    search_direction_ = direction;
+    SearchFromCursor(direction, search_pattern_, 1);
+}
+
+bool Editor::SearchFromCursor(char direction, const std::string& pattern, std::size_t count) {
+    if (pattern.empty() || count == 0) {
+        return false;
+    }
+
+    //收集所有可重叠的字面匹配起点
+    std::vector<Position> matches;
+    for (std::size_t row = 0; row < buffer_.GetLineCount(); ++row) {
+        const std::string& line = buffer_.GetLineAt(row);
+        if (line.size() < pattern.size()) {
+            continue;
+        }
+        for (std::size_t column = 0; column + pattern.size() <= line.size(); ++column) {
+            if (line.compare(column, pattern.size(), pattern) == 0) {
+                matches.push_back(Position{row, column});
+            }
+        }
+    }
+    if (matches.empty()) {
+        return false; //失败时不动光标/视口
+    }
+
+    const auto before = [](const Position& a, const Position& b) {
+        return a.row_ < b.row_ || (a.row_ == b.row_ && a.column_ < b.column_);
+    };
+    const Position cursor = window_.GetCursor();
+    const std::size_t total = matches.size();
+
+    std::size_t start = 0;
+    if (direction == '/') {
+        std::size_t index = 0;
+        while (index < total && !before(cursor, matches[index])) {
+            ++index;
+        }
+        start = index < total ? index : 0;
+    } else {
+        std::size_t index = total;
+        while (index > 0 && !before(matches[index - 1], cursor)) {
+            --index;
+        }
+        start = index > 0 ? index - 1 : total - 1;
+    }
+
+    const std::size_t steps = (count - 1) % total;
+    std::size_t target = 0;
+    if (direction == '/') {
+        target = (start + steps) % total;
+    } else {
+        target = (start + total - steps % total) % total;
+    }
+
+    PlaceCursor(matches[target]);
+    return true;
 }
 
 bool Editor::SaveBuffer(const std::filesystem::path& path) {

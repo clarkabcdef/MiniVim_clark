@@ -28,6 +28,9 @@ enum class ActionKind {
     InsertLineBelow,   // o
     InsertLineAbove,   // O
     EnterCommandLine,  // :
+    EnterSearch,       // / 或 ?
+    NextSearch,        // n
+    PreviousSearch,    // N
     EnterVisual,       // v
     ExitVisual,
     DeleteChar,        // x / Del

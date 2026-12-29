@@ -21,6 +21,7 @@ struct RenderState {
     std::string command_;
     std::string message_;
     Position visual_anchor_{}; //可视模式选区的起点
+    char command_prefix_{':'}; //命令行前缀:':'、'/' 或 '?'
 };
 
 class Renderer {
