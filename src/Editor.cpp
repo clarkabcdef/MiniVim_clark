@@ -1397,19 +1397,18 @@ void Editor::ReplaceCharacters(char value, std::size_t count) {
     BeginChange();
     pending_undo_cursor_ = cursor;
 
-    if (value == '\n') {
-        //r<CR>:把count个字符替换成count个换行
-        TextRange range;
-        range.begin_ = cursor;
-        range.end_ = Position{cursor.row_, cursor.column_ + count};
-        range.linewise_ = false;
-        buffer_.DeleteText(range);
-        std::string newlines(count, '\n');
-        buffer_.InsertTextAt(Position{cursor.row_, cursor.column_}, newlines);
-        PlaceCursor(Position{cursor.row_ + count, 0});
-        EndChange();
-        return;
-    }
+	    if (value == '\n') {
+	        //r<CR>:删掉count个字符,但只替换成一个换行
+	        TextRange range;
+	        range.begin_ = cursor;
+	        range.end_ = Position{cursor.row_, cursor.column_ + count};
+	        range.linewise_ = false;
+	        buffer_.DeleteText(range);
+	        buffer_.InsertTextAt(Position{cursor.row_, cursor.column_}, "\n");
+	        PlaceCursor(Position{cursor.row_ + 1, 0});
+	        EndChange();
+	        return;
+	    }
 
     for (std::size_t i = 0; i < count; ++i) {
         buffer_.SetCharacter(cursor.row_, cursor.column_ + i, value);

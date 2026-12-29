@@ -216,7 +216,13 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
         std::size_t screen_column = 0;
         if (cursor.row_ < buffer.GetLineCount()) {
             //将 Buffer 中的字符下标转换为屏幕显示列
-            screen_column = BufferColumnToRenderColumn(buffer.GetLineAt(cursor.row_), cursor.column_);
+            const std::string& line = buffer.GetLineAt(cursor.row_);
+            screen_column = BufferColumnToRenderColumn(line, cursor.column_);
+            //Tab占多列时,Vim把光标画在Tab的最后一格
+            if (cursor.column_ < line.size() && line[cursor.column_] == '\t') {
+                const std::size_t tab_end = BufferColumnToRenderColumn(line, cursor.column_ + 1);
+                screen_column = tab_end > 0 ? tab_end - 1 : 0;
+            }
         }
 
         if (screen_column >= viewport.left_) {

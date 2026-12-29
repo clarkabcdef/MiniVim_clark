@@ -10,7 +10,7 @@ TextLayout.hpp
 
 namespace sjtu {
 
-constexpr size_t tabStop = 4; //Tab对齐到下一个4的倍数列,不一定总占4列
+constexpr size_t tabStop = 8; //Tab对齐到下一个8的倍数列(与Vim默认ts=8一致)
 
 //Advanced的 <,> 每次缩进/反缩进的列数.若ACMOJ按Vim默认(8)出答案,把这里改成8即可
 constexpr size_t shiftWidth = 4;

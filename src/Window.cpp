@@ -184,10 +184,11 @@ void Window::MoveDown(const Buffer& buffer, std::size_t count) {
 }
 
 std::size_t Window::MaxTop(const Buffer& buffer) const {
-    if (viewport_.rows_ == 0) {
+    //滚动可以把最后一行放到屏幕顶部,下面显示~
+    if (buffer.GetLineCount() == 0) {
         return 0;
     }
-    return buffer.GetLineCount() > viewport_.rows_ ? buffer.GetLineCount() - viewport_.rows_ : 0;
+    return buffer.GetLineCount() - 1;
 }
 
 void Window::ScrollToTop(const Buffer& buffer) {
