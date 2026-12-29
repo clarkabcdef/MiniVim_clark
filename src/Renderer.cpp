@@ -27,12 +27,12 @@ std::string CursorSequence(std::size_t row, std::size_t column) {
     return "\x1b[" + std::to_string(row) + ';' + std::to_string(column) + 'H';
 }
 
-//可视模式的一行:Vim的Visual是“前景0+背景248”,而且光标所在字符不涂色;
+//可视模式的一行:选中的格子(含光标所在格)整段用反色,
+//行为同Vim:光标只是终端叠加显示,不改变格子本身的属性;
 //行尾换行格和空行分隔格也要涂色
 void AppendVisualLine(std::string& frame, const std::string& display, std::size_t left,
                       std::size_t width, std::size_t selected_begin, std::size_t selected_end,
-                      bool newline_selected, std::size_t cursor_begin, std::size_t cursor_end,
-                      bool cursor_is_newline) {
+                      bool newline_selected) {
     bool highlighted = false;
     auto set_highlight = [&frame, &highlighted](bool want) {
         if (want == highlighted) {
@@ -48,12 +48,6 @@ void AppendVisualLine(std::string& frame, const std::string& display, std::size_
         bool selected = display_column >= selected_begin && display_column < selected_end;
         if (newline_selected && display_column == display.size()) {
             selected = true;
-        }
-        if (selected && cursor_is_newline && display_column == display.size()) {
-            selected = false;
-        }
-        if (selected && display_column >= cursor_begin && display_column < cursor_end) {
-            selected = false;
         }
         set_highlight(selected);
         frame.push_back(value);
@@ -160,23 +154,9 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
                 }
             }
 
-            //Vim不涂光标所在的那个字符:硬件光标盖住它
-            const Position cursor_position = window.GetCursor();
-            std::size_t cursor_begin = static_cast<std::size_t>(-1);
-            std::size_t cursor_end = 0;
-            bool cursor_is_newline = false;
-            if (buffer_row == cursor_position.row_) {
-                if (line_length == 0) {
-                    cursor_is_newline = true;
-                } else if (cursor_position.column_ < line_length) {
-                    cursor_begin = BufferColumnToRenderColumn(line, cursor_position.column_);
-                    cursor_end = BufferColumnToRenderColumn(line, cursor_position.column_ + 1);
-                }
-            }
-
+            //Vim的Visual高亮覆盖整个选区,光标所在格同样涂色
             AppendVisualLine(frame, display_line, viewport.left_, width, selected_begin,
-                             selected_end, newline_selected, cursor_begin, cursor_end,
-                             cursor_is_newline);
+                             selected_end, newline_selected);
             ++screen_row;
             ++buffer_row;
         }
