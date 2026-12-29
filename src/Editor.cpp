@@ -782,24 +782,42 @@ TextRange Editor::RangeForTextObject(TextObjectKind kind, std::size_t count) {
         }
 
         if (cls >= 0) {
-            std::size_t remaining = count > 0 ? count - 1 : 0;
-            while (remaining > 0) {
-                std::size_t next = end + 1;
-                while (next < line.size() && word_class(line[next]) < 0) {
-                    ++next;
+            if (inner) {
+                //iw的count按“片段”扩展:word、空白各算一个对象
+                std::size_t remaining = count > 0 ? count - 1 : 0;
+                while (remaining > 0) {
+                    const std::size_t next = end + 1;
+                    if (next >= line.size()) {
+                        break;
+                    }
+                    const int next_class = word_class(line[next]);
+                    std::size_t next_end = next;
+                    while (next_end + 1 < line.size() &&
+                           word_class(line[next_end + 1]) == next_class) {
+                        ++next_end;
+                    }
+                    end = next_end;
+                    --remaining;
                 }
-                if (next >= line.size()) {
-                    break;
+            } else {
+                std::size_t remaining = count > 0 ? count - 1 : 0;
+                while (remaining > 0) {
+                    std::size_t next = end + 1;
+                    while (next < line.size() && word_class(line[next]) < 0) {
+                        ++next;
+                    }
+                    if (next >= line.size()) {
+                        break;
+                    }
+                    const int next_class = word_class(line[next]);
+                    std::size_t next_end = next;
+                    while (next_end + 1 < line.size() &&
+                           word_class(line[next_end + 1]) == next_class) {
+                        ++next_end;
+                    }
+                    end = next_end;
+                    --remaining;
                 }
-                const int next_class = word_class(line[next]);
-                std::size_t next_end = next;
-                while (next_end + 1 < line.size() && word_class(line[next_end + 1]) == next_class) {
-                    ++next_end;
-                }
-                end = next_end;
-                --remaining;
-            }
-            if (!inner) {
                 std::size_t next = end + 1;
                 while (next < line.size() && word_class(line[next]) < 0) {
                     ++next;
@@ -815,8 +833,24 @@ TextRange Editor::RangeForTextObject(TextObjectKind kind, std::size_t count) {
                 }
             }
         } else {
-            //光标在空白上:iw选这段空白,aw再带上后面的word
-            if (!inner) {
+            if (inner) {
+                std::size_t remaining = count > 0 ? count - 1 : 0;
+                while (remaining > 0) {
+                    const std::size_t next = end + 1;
+                    if (next >= line.size()) {
+                        break;
+                    }
+                    const int next_class = word_class(line[next]);
+                    std::size_t next_end = next;
+                    while (next_end + 1 < line.size() &&
+                           word_class(line[next_end + 1]) == next_class) {
+                        ++next_end;
+                    }
+                    end = next_end;
+                    --remaining;
+                }
+            } else {
+                //aw在空白上:空白 + 后面的word
                 std::size_t next = end + 1;
                 while (next < line.size() && word_class(line[next]) < 0) {
                     ++next;
@@ -1007,8 +1041,24 @@ TextRange Editor::RangeForTextObject(TextObjectKind kind, std::size_t count) {
             return make_range(Position{cursor.row_, open_column + 1},
                               Position{cursor.row_, close_column});
         }
-        return make_range(Position{cursor.row_, open_column},
-                          Position{cursor.row_, close_column + 1});
+        //a"带一侧空白:优先后面的空白,没有则带前面的
+        std::size_t around_begin = open_column;
+        std::size_t around_end = close_column + 1;
+        std::size_t next = around_end;
+        while (next < line.size() && (line[next] == ' ' || line[next] == '\t')) {
+            ++next;
+        }
+        if (next > around_end) {
+            around_end = next;
+        } else {
+            std::size_t before = around_begin;
+            while (before > 0 && (line[before - 1] == ' ' || line[before - 1] == '\t')) {
+                --before;
+            }
+            around_begin = before;
+        }
+        return make_range(Position{cursor.row_, around_begin},
+                          Position{cursor.row_, around_end});
     }
 
     return fail();
