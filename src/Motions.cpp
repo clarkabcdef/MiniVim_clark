@@ -262,7 +262,8 @@ Position StepWordEndBackward(const Buffer& buffer, Position position, bool big) 
         }
         const Position previous = StepCharBackward(buffer, current);
         if (SamePosition(previous, current)) {
-            return position;
+            //没有更早的词:ge回到文件第一行第一个字符
+            return {0, 0};
         }
         current = previous;
     }
@@ -444,7 +445,10 @@ Position ComputeMotionTarget(const Buffer& buffer, Position from, Motion motion,
         return position;
     }
     case Motion::NextLineFirstNonBlank: {
-        position.row_ = std::min(position.row_ + 1, last_row);
+        if (position.row_ + 1 >= buffer.GetLineCount()) {
+            return position; //已在最后一行:<CR>不移动
+        }
+        ++position.row_;
         position.column_ = FirstNonBlankColumn(buffer.GetLineAt(position.row_));
         return position;
     }
