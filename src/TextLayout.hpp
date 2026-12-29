@@ -56,6 +56,19 @@ inline size_t BufferColumnToRenderColumn(std::string_view line, size_t buffer_co
     return column;
 }
 
+inline size_t ScreenRowsForLine(std::string_view line, size_t width) {
+    //返回该行按Vim的wrap行为折行显示后占用的屏幕行数:
+    //空行占一行;显示宽度超过width时,超出的部分折到后续屏幕行
+    if (width == 0) {
+        width = 1;
+    }
+    const size_t display_width = BufferColumnToRenderColumn(line, line.size());
+    if (display_width == 0) {
+        return 1;
+    }
+    return (display_width + width - 1) / width;
+}
+
 }
 
 #endif // MINIVIM_TEXT_LAYOUT_HPP

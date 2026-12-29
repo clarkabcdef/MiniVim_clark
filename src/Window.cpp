@@ -56,20 +56,33 @@ void Window::ApplyMotion(const Buffer& buffer, Motion motion, std::optional<std:
 
 void Window::EnsureCursorVisible(const Buffer& buffer) {
     //1. 光标高于或低于可见区域时,调整top_,使光标刚好进入区域
-    //2. 把光标的字符下标换算成显示列,再用相同思路调整left_
+    //2. Vim的wrap行为会把超宽行折成多条屏幕行,所以竖直方向按“显示行”计算,
+    //   并且不再做横向滚动(left_恒为0)
+    const std::size_t width = std::max<std::size_t>(viewport_.columns_, 1);
+
     if (cursor_.row_ < viewport_.top_) {
         viewport_.top_ = cursor_.row_;
-    } else if (cursor_.row_ >= viewport_.top_ + viewport_.rows_) {
-        viewport_.top_ = cursor_.row_ - viewport_.rows_ + 1;
     }
 
-    const std::string& line = buffer.GetLineAt(cursor_.row_);
-    size_t render_column = BufferColumnToRenderColumn(line, cursor_.column_);
-    if (render_column < viewport_.left_) {
-        viewport_.left_ = render_column;
-    } else if (render_column >= viewport_.left_ + viewport_.columns_) {
-        viewport_.left_ = render_column - viewport_.columns_ + 1;
+    //光标在光标行内部所处的折行偏移
+    std::size_t render_column = 0;
+    if (cursor_.row_ < buffer.GetLineCount()) {
+        const std::string& line = buffer.GetLineAt(cursor_.row_);
+        render_column = BufferColumnToRenderColumn(line, cursor_.column_);
     }
+
+    std::size_t offset = render_column / width;
+    for (std::size_t row = viewport_.top_; row < cursor_.row_ && row < buffer.GetLineCount(); ++row) {
+        offset += ScreenRowsForLine(buffer.GetLineAt(row), width);
+    }
+
+    //光标超出可见区域底部时,逐行下移top_,直到光标进入区域
+    while (offset >= viewport_.rows_ && viewport_.top_ < cursor_.row_) {
+        offset -= ScreenRowsForLine(buffer.GetLineAt(viewport_.top_), width);
+        ++viewport_.top_;
+    }
+
+    viewport_.left_ = 0;
 }
 
 const Position& Window::GetCursor() const {

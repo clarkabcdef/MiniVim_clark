@@ -88,28 +88,29 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
     }
 
     bool nontext_colored = false;
-    for (std::size_t screen_row = 0; screen_row < viewport.rows_; ++screen_row) {
-       //这里是提示2中的部分
-        std::size_t buffer_row = viewport.top_ + screen_row;
-       if (buffer_row >= buffer.GetLineCount()) {
-            //Advanced要求缓冲区之外的填充行用亮蓝色(~),索引色12;
-            //连续~行共用颜色状态,Vim不会在每行末尾复位
-            if (!nontext_colored) {
-                frame += "\x1b[38;5;12m";
-                nontext_colored = true;
-            }
-            frame += "~\x1b[K\r\n";
-        } else if (!visual) {
+    std::size_t screen_row = 0;
+    std::size_t buffer_row = viewport.top_;
+    while (screen_row < viewport.rows_ && buffer_row < buffer.GetLineCount()) {
+        //这里是提示2中的部分
+        if (!visual) {
             if (nontext_colored) {
                 frame += "\x1b[39m";
                 nontext_colored = false;
             }
+            //Advanced按Vim的wrap行为折行显示:超过屏幕宽度的部分折到后续屏幕行
             std::string display_line = ExpandForDisplay(buffer.GetLineAt(buffer_row));
-            std::string visible = "";
-            if (viewport.left_ < display_line.size()) {
-                visible = display_line.substr(viewport.left_, width);
+            std::size_t chunks = (display_line.size() + width - 1) / width;
+            if (chunks == 0) {
+                chunks = 1; //空行也占一个屏幕行
             }
-            AppendClearedLine(frame, visible, width, true);
+            for (std::size_t chunk = 0; chunk < chunks && screen_row < viewport.rows_; ++chunk) {
+                const std::string visible = chunk * width < display_line.size()
+                                                ? display_line.substr(chunk * width, width)
+                                                : "";
+                AppendClearedLine(frame, visible, width, true);
+                ++screen_row;
+            }
+            ++buffer_row;
         } else {
             if (nontext_colored) {
                 frame += "\x1b[39m";
@@ -176,7 +177,21 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
             AppendVisualLine(frame, display_line, viewport.left_, width, selected_begin,
                              selected_end, newline_selected, cursor_begin, cursor_end,
                              cursor_is_newline);
+            ++screen_row;
+            ++buffer_row;
         }
+    }
+
+    //缓冲区之外剩余的行填~
+    while (screen_row < viewport.rows_) {
+        //Advanced要求缓冲区之外的填充行用亮蓝色(~),索引色12;
+        //连续~行共用颜色状态,Vim不会在每行末尾复位
+        if (!nontext_colored) {
+            frame += "\x1b[38;5;12m";
+            nontext_colored = true;
+        }
+        frame += "~\x1b[K\r\n";
+        ++screen_row;
     }
 
     if (nontext_colored) {
@@ -208,25 +223,25 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
         cursor_row = viewport.rows_ + 1;
         cursor_column = state.command_.size() + 2;
     } else {
-        //普通模式和插入模式：根据视口偏移计算
-        if (cursor.row_ >= viewport.top_) {
-            cursor_row = cursor.row_ - viewport.top_ + 1;
-        }
+        //普通模式和插入模式:折行显示后,光标屏幕行 = 上方各行占用的屏幕行数 + 本行内部折行偏移
+        if (cursor.row_ >= viewport.top_ && cursor.row_ < buffer.GetLineCount()) {
+            std::size_t screen_offset = 0;
+            for (std::size_t row = viewport.top_; row < cursor.row_; ++row) {
+                screen_offset += ScreenRowsForLine(buffer.GetLineAt(row), width);
+            }
 
-        std::size_t screen_column = 0;
-        if (cursor.row_ < buffer.GetLineCount()) {
-            //将 Buffer 中的字符下标转换为屏幕显示列
+            //将Buffer中的字符下标转换为屏幕显示列
             const std::string& line = buffer.GetLineAt(cursor.row_);
-            screen_column = BufferColumnToRenderColumn(line, cursor.column_);
+            std::size_t screen_column = BufferColumnToRenderColumn(line, cursor.column_);
             //Tab占多列时,Vim把光标画在Tab的最后一格
             if (cursor.column_ < line.size() && line[cursor.column_] == '\t') {
                 const std::size_t tab_end = BufferColumnToRenderColumn(line, cursor.column_ + 1);
                 screen_column = tab_end > 0 ? tab_end - 1 : 0;
             }
-        }
 
-        if (screen_column >= viewport.left_) {
-            cursor_column = screen_column - viewport.left_ + 1;
+            screen_offset += screen_column / width;
+            cursor_row = screen_offset + 1;
+            cursor_column = screen_column % width + 1;
         }
     }
 
