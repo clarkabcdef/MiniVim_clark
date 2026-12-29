@@ -183,4 +183,83 @@ void Window::MoveDown(const Buffer& buffer, std::size_t count) {
     EnsureCursorVisible(buffer);
 }
 
+std::size_t Window::MaxTop(const Buffer& buffer) const {
+    if (viewport_.rows_ == 0) {
+        return 0;
+    }
+    return buffer.GetLineCount() > viewport_.rows_ ? buffer.GetLineCount() - viewport_.rows_ : 0;
+}
+
+void Window::ScrollToTop(const Buffer& buffer) {
+    viewport_.top_ = std::min(cursor_.row_, MaxTop(buffer));
+    EnsureCursorVisible(buffer);
+}
+
+void Window::ScrollToCenter(const Buffer& buffer) {
+    const std::size_t half = viewport_.rows_ / 2;
+    std::size_t top = cursor_.row_ > half ? cursor_.row_ - half : 0;
+    viewport_.top_ = std::min(top, MaxTop(buffer));
+    EnsureCursorVisible(buffer);
+}
+
+void Window::ScrollToBottom(const Buffer& buffer) {
+    std::size_t top = 0;
+    if (cursor_.row_ + 1 >= viewport_.rows_) {
+        top = cursor_.row_ + 1 - viewport_.rows_;
+    }
+    viewport_.top_ = std::min(top, MaxTop(buffer));
+    EnsureCursorVisible(buffer);
+}
+
+void Window::ScrollDownLines(const Buffer& buffer, std::size_t count) {
+    if (count == 0) return;
+    const std::size_t max_top = MaxTop(buffer);
+    if (viewport_.top_ >= max_top) return;
+    const std::size_t new_top = std::min(viewport_.top_ + count, max_top);
+    if (cursor_.row_ < new_top) {
+        cursor_.row_ = new_top;
+    }
+    viewport_.top_ = new_top;
+    ClampCursor(buffer);
+    EnsureCursorVisible(buffer);
+}
+
+void Window::ScrollUpLines(const Buffer& buffer, std::size_t count) {
+    if (count == 0) return;
+    if (viewport_.top_ == 0) return;
+    const std::size_t new_top = viewport_.top_ > count ? viewport_.top_ - count : 0;
+    if (viewport_.rows_ > 0 && cursor_.row_ >= new_top + viewport_.rows_) {
+        cursor_.row_ = new_top + viewport_.rows_ - 1;
+    }
+    viewport_.top_ = new_top;
+    ClampCursor(buffer);
+    EnsureCursorVisible(buffer);
+}
+
+void Window::ScrollHalfDown(const Buffer& buffer, std::optional<std::size_t> count) {
+    std::size_t amount = count.value_or(viewport_.rows_ / 2);
+    if (amount == 0) amount = 1;
+    const std::size_t max_top = MaxTop(buffer);
+    viewport_.top_ = std::min(viewport_.top_ + amount, max_top);
+    const std::size_t last_row = buffer.GetLineCount() - 1;
+    cursor_.row_ = std::min(cursor_.row_ + amount, last_row);
+    if (cursor_.row_ < viewport_.top_) {
+        cursor_.row_ = viewport_.top_;
+    }
+    ClampCursor(buffer);
+    EnsureCursorVisible(buffer);
+}
+
+void Window::ScrollHalfUp(const Buffer& buffer, std::optional<std::size_t> count) {
+    std::size_t amount = count.value_or(viewport_.rows_ / 2);
+    if (amount == 0) amount = 1;
+    viewport_.top_ = viewport_.top_ > amount ? viewport_.top_ - amount : 0;
+    cursor_.row_ = cursor_.row_ > amount ? cursor_.row_ - amount : 0;
+    if (viewport_.rows_ > 0 && cursor_.row_ >= viewport_.top_ + viewport_.rows_) {
+        cursor_.row_ = viewport_.top_ + viewport_.rows_ - 1;
+    }
+    ClampCursor(buffer);
+    EnsureCursorVisible(buffer);
+}
+
 } // namespace sjtu

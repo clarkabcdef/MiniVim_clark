@@ -182,6 +182,7 @@ void Editor::Execute(const EditorAction& action) {
         }
         searching_ = true;
         search_prefix_ = action.character_.value_or('/');
+        search_count_ = action.count_.value_or(1);
         mode_ = Mode::CommandLine;
         command_.clear();
         message_.clear();
@@ -196,6 +197,27 @@ void Editor::Execute(const EditorAction& action) {
             const char direction = search_direction_ == '/' ? '?' : '/';
             SearchFromCursor(direction, search_pattern_, action.count_.value_or(1));
         }
+        return;
+    case ActionKind::ScrollTop:
+        window_.ScrollToTop(buffer_);
+        return;
+    case ActionKind::ScrollCenter:
+        window_.ScrollToCenter(buffer_);
+        return;
+    case ActionKind::ScrollBottom:
+        window_.ScrollToBottom(buffer_);
+        return;
+    case ActionKind::ScrollDownLine:
+        window_.ScrollDownLines(buffer_, action.count_.value_or(1));
+        return;
+    case ActionKind::ScrollUpLine:
+        window_.ScrollUpLines(buffer_, action.count_.value_or(1));
+        return;
+    case ActionKind::ScrollHalfDown:
+        window_.ScrollHalfDown(buffer_, action.count_);
+        return;
+    case ActionKind::ScrollHalfUp:
+        window_.ScrollHalfUp(buffer_, action.count_);
         return;
     case ActionKind::EnterVisual:
         EnterVisual();
@@ -540,7 +562,8 @@ void Editor::ExecuteSearchPrompt() {
         search_pattern_ = pattern;
     }
     search_direction_ = direction;
-    SearchFromCursor(direction, search_pattern_, 1);
+    SearchFromCursor(direction, search_pattern_, search_count_);
+    search_count_ = 1;
 }
 
 bool Editor::SearchFromCursor(char direction, const std::string& pattern, std::size_t count) {

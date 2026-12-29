@@ -85,6 +85,23 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
         return action;
     }
 
+    //Ctrl-e/y/d/u 也是Character,必须在普通字符分支之前拦下来
+    if (key.IsControl('e') || key.IsControl('y') || key.IsControl('d') || key.IsControl('u')) {
+        EditorAction action;
+        if (key.IsControl('e')) {
+            action.kind_ = ActionKind::ScrollDownLine;
+        } else if (key.IsControl('y')) {
+            action.kind_ = ActionKind::ScrollUpLine;
+        } else if (key.IsControl('d')) {
+            action.kind_ = ActionKind::ScrollHalfDown;
+        } else {
+            action.kind_ = ActionKind::ScrollHalfUp;
+        }
+        action.count_ = TakeCount();
+        action.register_ = TakeRegister();
+        return action;
+    }
+
     // 1. 先处理各种“前缀等待下一个字符”的状态
     if (prefix_ == Prefix::Register) {
         prefix_ = Prefix::None;
@@ -140,8 +157,23 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
         return {};
     }
     if (prefix_ == Prefix::Z) {
-        //滚动命令不在本次实现范围内,这里只负责把状态清干净
         prefix_ = Prefix::None;
+        if (key.code_ == KeyCode::Character) {
+            EditorAction action;
+            if (key.value_ == 't') {
+                action.kind_ = ActionKind::ScrollTop;
+            } else if (key.value_ == 'z') {
+                action.kind_ = ActionKind::ScrollCenter;
+            } else if (key.value_ == 'b') {
+                action.kind_ = ActionKind::ScrollBottom;
+            } else {
+                ClearTransient();
+                return {};
+            }
+            action.count_ = TakeCount();
+            action.register_ = TakeRegister();
+            return action;
+        }
         ClearTransient();
         return {};
     }

@@ -127,6 +127,7 @@ private:
     char search_prefix_{'/'};
     std::string search_pattern_{};
     char search_direction_{'/'};
+    std::size_t search_count_{1};
 
     RegisterFile registers_{}; //寄存器
     std::map<char, Position> marks_{}; //m/` 设置的标记

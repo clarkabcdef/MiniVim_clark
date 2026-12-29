@@ -31,6 +31,13 @@ enum class ActionKind {
     EnterSearch,       // / 或 ?
     NextSearch,        // n
     PreviousSearch,    // N
+    ScrollTop,         // zt
+    ScrollCenter,      // zz
+    ScrollBottom,      // zb
+    ScrollDownLine,    // C-e
+    ScrollUpLine,      // C-y
+    ScrollHalfDown,    // C-d
+    ScrollHalfUp,      // C-u
     EnterVisual,       // v
     ExitVisual,
     DeleteChar,        // x / Del

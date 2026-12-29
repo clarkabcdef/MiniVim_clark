@@ -30,12 +30,22 @@ public:
     const Position& GetCursor() const ;//获取当前光标位置
     const Viewport& GetViewport() const ;//起始行，起始列等滚动偏移信息
 
+    //滚动命令
+    void ScrollToTop(const Buffer& buffer);
+    void ScrollToCenter(const Buffer& buffer);
+    void ScrollToBottom(const Buffer& buffer);
+    void ScrollDownLines(const Buffer& buffer, std::size_t count);
+    void ScrollUpLines(const Buffer& buffer, std::size_t count);
+    void ScrollHalfDown(const Buffer& buffer, std::optional<std::size_t> count);
+    void ScrollHalfUp(const Buffer& buffer, std::optional<std::size_t> count);
+
 private:
     void MoveLeft(const Buffer& buffer, size_t count);
     void MoveRight(const Buffer& buffer, size_t count);
     void MoveUp(const Buffer& buffer, size_t count);
     void MoveDown(const Buffer& buffer, size_t count);
     void ClampCursor(const Buffer& buffer);
+    std::size_t MaxTop(const Buffer& buffer) const;
 
     Position cursor_{}; //Buffer中的光标位置
     Viewport viewport_{}; //正文可见区域及其滚动偏移
