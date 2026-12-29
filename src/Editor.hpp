@@ -92,7 +92,10 @@ private:
     void Undo(std::size_t count);
     void Redo(std::size_t count);
     void UndoLineChange();
-    void RepeatLastChange(std::size_t count);
+    void RepeatLastChange(std::optional<std::size_t> count);
+    std::vector<KeyEvent> BuildReplayKeys(std::optional<std::size_t> count) const;
+
+    void ShiftMarksForInsertedLines(std::size_t row, std::size_t count);
 
     void BeginChange();
     void EndChange();
@@ -120,10 +123,12 @@ private:
     std::vector<Snapshot> redo_stack_{};
     std::optional<Snapshot> pending_snapshot_{}; //命令开始时的快照,命令结束才决定是否入栈
     std::size_t pending_change_base_{0};
+    Position pending_undo_cursor_{}; //撤销后光标应回到的“修改起点”
     LineUndo line_undo_{};
 
     std::vector<KeyEvent> command_keys_{};      //当前命令已经按下的键,用于记录“最后一次修改”
     std::vector<KeyEvent> last_change_keys_{};  //. 重放用
+    std::vector<std::string> command_start_lines_{}; //命令开始时的内容,用来判断是否净改动
     std::size_t command_change_base_{0};
     std::size_t replay_depth_{0};               //重放时不再记录新的“最后一次修改”
     std::size_t suspend_change_depth_{0};       //. 连续重放时只产生一个撤销节点

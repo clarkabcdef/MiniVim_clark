@@ -111,10 +111,10 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
     }
     if (prefix_ == Prefix::Replace) {
         prefix_ = Prefix::None;
-        if (key.code_ == KeyCode::Character) {
+        if (key.code_ == KeyCode::Character || key.code_ == KeyCode::Enter) {
             EditorAction action;
             action.kind_ = ActionKind::ReplaceCharacter;
-            action.character_ = key.value_;
+            action.character_ = key.code_ == KeyCode::Enter ? '\n' : key.value_;
             action.count_ = TakeCount();
             action.register_ = TakeRegister();
             return action;

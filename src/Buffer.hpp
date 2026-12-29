@@ -51,6 +51,7 @@ private:
     std::vector<std::string> lines_; //文件每行的字符内容,不包含末尾换行符
     std::filesystem::path path_;    //打开文件的路径
     bool is_modified_ = false;      //文件是否被修改过,即是否需要保存
+    bool empty_file_ = true;        //打开时文件是否真的是0字节(用来区分空文件和只有一个空行)
     std::size_t change_count_ = 0;  //从启动到现在的修改次数
     std::size_t last_changed_row_ = 0; //最近一次修改所在的行
 };

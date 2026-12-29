@@ -34,6 +34,11 @@ void Window::ApplyMotion(const Buffer& buffer, Motion motion, std::optional<std:
     //其余移动的落点交给Motions统一计算,SetCursor负责钳制列并更新curswant
     const Position target = ComputeMotionTarget(buffer, cursor_, motion, count, desired_column_);
     SetCursor(buffer, target, false);
+
+    //$ 的curswant是“无穷远”:之后按j/k经过任意长短的行都停在行尾
+    if (motion == Motion::LineEnd) {
+        desired_column_ = static_cast<std::size_t>(-1);
+    }
 }
 
 void Window::EnsureCursorVisible(const Buffer& buffer) {

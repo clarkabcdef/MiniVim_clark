@@ -89,6 +89,7 @@ void Editor::HandleNormal(KeyEvent key) {
     message_.clear();
     if (command_keys_.empty()) {
         command_change_base_ = buffer_.GetChangeCount();
+        command_start_lines_ = buffer_.GetLines();
     }
     command_keys_.push_back(key);
 
@@ -120,6 +121,7 @@ void Editor::HandleVisual(KeyEvent key) {
     }
     if (command_keys_.empty()) {
         command_change_base_ = buffer_.GetChangeCount();
+        command_start_lines_ = buffer_.GetLines();
     }
     command_keys_.push_back(key);
 
@@ -220,7 +222,7 @@ void Editor::Execute(const EditorAction& action) {
         return;
     case ActionKind::RepeatLastChange:
         repeat_running_ = true;
-        RepeatLastChange(action.count_.value_or(1));
+        RepeatLastChange(action.count_);
         return;
     case ActionKind::SetMark:
         if (action.character_.has_value()) {
@@ -273,11 +275,13 @@ void Editor::BeginInsertCommand(const EditorAction& action) {
     case ActionKind::InsertLineBelow:
         BeginChange();
         buffer_.InsertLine(cursor.row_ + 1, "");
+        ShiftMarksForInsertedLines(cursor.row_ + 1, 1);
         EnterInsert(Position{cursor.row_ + 1, 0}, action.kind_, count);
         return;
     case ActionKind::InsertLineAbove:
         BeginChange();
         buffer_.InsertLine(cursor.row_, "");
+        ShiftMarksForInsertedLines(cursor.row_, 1);
         EnterInsert(Position{cursor.row_, 0}, action.kind_, count);
         return;
     default:
@@ -292,6 +296,7 @@ void Editor::EnterInsert(Position position, ActionKind kind, std::size_t count) 
     insert_kind_ = kind;
     insert_count_ = count == 0 ? 1 : count;
     insert_change_base_ = buffer_.GetChangeCount();
+    pending_undo_cursor_ = position;
     window_.SetCursor(buffer_, position, true);
 }
 
@@ -348,6 +353,18 @@ void Editor::HandleInsert(KeyEvent key) {
         return;
     }
 
+    if (key.code_ == KeyCode::Delete) {
+        //插入模式的Del:删光标下的字符;在行末则把下一行接上来
+        const std::string& line = buffer_.GetLineAt(position.row_);
+        if (position.column_ < line.size()) {
+            buffer_.EraseCharacter(position.row_, position.column_);
+        } else if (position.row_ + 1 < buffer_.GetLineCount()) {
+            buffer_.JoinLine(position.row_);
+        }
+        window_.SetCursor(buffer_, position, true);
+        return;
+    }
+
     if (key.code_ == KeyCode::Character) {
         const char value = key.value_;
         if (value == '\t' || IsPrintable(value)) {
@@ -369,9 +386,11 @@ void Editor::ReplayInsertSession() {
         const Position cursor = window_.GetCursor();
         if (insert_kind_ == ActionKind::InsertLineBelow) {
             buffer_.InsertLine(cursor.row_ + 1, "");
+            ShiftMarksForInsertedLines(cursor.row_ + 1, 1);
             anchor = Position{cursor.row_ + 1, 0};
         } else if (insert_kind_ == ActionKind::InsertLineAbove) {
             buffer_.InsertLine(cursor.row_, "");
+            ShiftMarksForInsertedLines(cursor.row_, 1);
             anchor = Position{cursor.row_, 0};
         } else {
             anchor = Position{cursor.row_, cursor.column_ + 1};
@@ -382,6 +401,14 @@ void Editor::ReplayInsertSession() {
             HandleInsert(key);
         }
         LeaveInsert();
+    }
+
+    //多个O是向上逐行插入的,重放结束后光标停在最上面一行;
+    //Vim的计数O最终停靠在最靠近原行的那一条插入行上
+    if (insert_kind_ == ActionKind::InsertLineAbove && times > 1) {
+        Position cursor = window_.GetCursor();
+        cursor.row_ += times - 1;
+        window_.SetCursor(buffer_, cursor, false);
     }
 
     --replay_depth_;
@@ -538,6 +565,28 @@ TextRange Editor::RangeForMotion(const EditorAction& action) {
     const Position target = ComputeMotionTarget(buffer_, from, motion, action.count_, desired);
     const MotionType type = TypeOfMotion(motion);
 
+    //<,>碰到失败的竖直motion(最后一行按j/第一行按k)应当整条命令不做
+    if ((motion == Motion::Up || motion == Motion::Down) && target.row_ == from.row_ &&
+        action.operation_.has_value() &&
+        (*action.operation_ == OperatorKind::ShiftLeft ||
+         *action.operation_ == OperatorKind::ShiftRight)) {
+        TextRange empty;
+        empty.begin_ = from;
+        empty.end_ = from;
+        empty.linewise_ = true;
+        return empty;
+    }
+
+    //{count}D/{count}C:下面行数不够时Vim整条命令失败
+    if (motion == Motion::LineEnd && action.count_.has_value() &&
+        *action.count_ > buffer_.GetLineCount() - from.row_) {
+        TextRange empty;
+        empty.begin_ = from;
+        empty.end_ = from;
+        empty.linewise_ = false;
+        return empty;
+    }
+
     //%在本行找不到括号时什么也不做,不能退化成“删除当前字符”
     if (motion == Motion::MatchBracket && target.row_ == from.row_ &&
         target.column_ == from.column_) {
@@ -671,10 +720,15 @@ void Editor::ApplyOperatorToRange(OperatorKind operation, const TextRange& range
     }
 
     BeginChange();
+    pending_undo_cursor_ = range.begin_;
 
     if (operation == OperatorKind::Yank) {
         registers_.Set(reg, ExtractRange(range));
-        if (!range.linewise_) {
+        if (range.linewise_) {
+            //整行yank:向前时光标不动,向后时移动到区间首行,列保持不变
+            const std::size_t column = window_.GetCursor().column_;
+            PlaceCursor(Position{range.begin_.row_, column});
+        } else {
             PlaceCursor(range.begin_);
         }
         EndChange();
@@ -787,6 +841,22 @@ void Editor::ReplaceCharacters(char value, std::size_t count) {
     }
 
     BeginChange();
+    pending_undo_cursor_ = cursor;
+
+    if (value == '\n') {
+        //r<CR>:把count个字符替换成count个换行
+        TextRange range;
+        range.begin_ = cursor;
+        range.end_ = Position{cursor.row_, cursor.column_ + count};
+        range.linewise_ = false;
+        buffer_.DeleteText(range);
+        std::string newlines(count, '\n');
+        buffer_.InsertTextAt(Position{cursor.row_, cursor.column_}, newlines);
+        PlaceCursor(Position{cursor.row_ + count, 0});
+        EndChange();
+        return;
+    }
+
     for (std::size_t i = 0; i < count; ++i) {
         buffer_.SetCharacter(cursor.row_, cursor.column_ + i, value);
     }
@@ -815,6 +885,8 @@ void Editor::Paste(std::size_t count, bool after, std::optional<char> reg) {
                 ++row;
             }
         }
+        ShiftMarksForInsertedLines(start, row - start);
+        pending_undo_cursor_ = Position{start, 0};
         const std::size_t target_row = std::min(start, buffer_.GetLineCount() - 1);
         PlaceCursor(Position{target_row, FirstNonBlankColumn(buffer_.GetLineAt(target_row))});
         EndChange();
@@ -826,6 +898,7 @@ void Editor::Paste(std::size_t count, bool after, std::optional<char> reg) {
     if (after) {
         at.column_ = std::min(cursor.column_ + 1, line.size());
     }
+    pending_undo_cursor_ = at;
 
     std::string text;
     for (std::size_t i = 0; i < content.lines_.size(); ++i) {
@@ -855,15 +928,19 @@ void Editor::JoinLines(std::size_t count) {
         count = 2;
     }
     BeginChange();
+    pending_undo_cursor_ = window_.GetCursor();
     const std::size_t row = window_.GetCursor().row_;
     Position join_position = window_.GetCursor();
-    bool first_join = true;
 
     for (std::size_t i = 1; i < count; ++i) {
         if (row + 1 >= buffer_.GetLineCount()) {
             break;
         }
-        const std::string current = buffer_.GetLineAt(row);
+        std::string current = buffer_.GetLineAt(row);
+        //当前行末尾的空白不保留,连接处统一补分隔
+        while (!current.empty() && IsBlankCharacter(current.back())) {
+            current.pop_back();
+        }
         std::string next = buffer_.GetLineAt(row + 1);
         std::size_t first = 0;
         while (first < next.size() && IsBlankCharacter(next[first])) {
@@ -872,22 +949,21 @@ void Editor::JoinLines(std::size_t count) {
         next = next.substr(first);
 
         std::string joined = current;
-        bool added_space = false;
-        if (!joined.empty() && !next.empty() && next[0] != ')') {
-            joined += ' ';
-            added_space = true;
+        if (!next.empty()) {
+            if (current.empty() || next[0] == ')') {
+                joined += next;
+            } else if (current.back() == '.' || current.back() == '!' || current.back() == '?') {
+                //Vim默认joinspaces:句末标点后连接用两个空格
+                joined += "  ";
+                joined += next;
+            } else {
+                joined += ' ';
+                joined += next;
+            }
         }
-        joined += next;
         buffer_.SetLineText(row, joined);
         buffer_.DeleteLineRange(row + 1, 1);
-
-        if (first_join) {
-            join_position = Position{row, current.size()};
-            if (added_space) {
-                join_position.column_ = current.size();
-            }
-            first_join = false;
-        }
+        join_position = Position{row, current.size()};
     }
 
     PlaceCursor(join_position);
@@ -906,6 +982,7 @@ void Editor::ToggleCaseNormal(std::size_t count) {
     const std::size_t length = std::min(count, line.size() - cursor.column_);
 
     BeginChange();
+    pending_undo_cursor_ = cursor;
     for (std::size_t i = 0; i < length; ++i) {
         char& value = line[cursor.column_ + i];
         if (std::islower(static_cast<unsigned char>(value)) != 0) {
@@ -922,6 +999,7 @@ void Editor::ToggleCaseNormal(std::size_t count) {
 
 void Editor::ToggleCaseRange(const TextRange& range) {
     BeginChange();
+    pending_undo_cursor_ = range.begin_;
     const std::size_t first_row = range.begin_.row_;
     const std::size_t last_row = std::min(range.end_.row_, buffer_.GetLineCount() - 1);
 
@@ -962,6 +1040,7 @@ void Editor::ShiftLines(const TextRange& range, bool right) {
     last_row = std::min(last_row, buffer_.GetLineCount() - 1);
 
     BeginChange();
+    pending_undo_cursor_ = Position{first_row, 0};
     for (std::size_t row = first_row; row <= last_row; ++row) {
         std::string line = buffer_.GetLineAt(row);
         if (line.empty()) {
@@ -1007,6 +1086,7 @@ void Editor::BeginChange() {
     }
     pending_snapshot_ = Capture();
     pending_change_base_ = buffer_.GetChangeCount();
+    pending_undo_cursor_ = window_.GetCursor();
 }
 
 void Editor::EndChange() {
@@ -1021,6 +1101,7 @@ void Editor::EndChange() {
     if (buffer_.GetChangeCount() == pending_change_base_) {
         return; //命令没有真正改动内容,i<Esc>不产生撤销节点
     }
+    snapshot.cursor_ = pending_undo_cursor_;
 
     const std::size_t row = buffer_.GetLastChangedRow();
     if (row < snapshot.lines_.size()) {
@@ -1086,33 +1167,71 @@ void Editor::UndoLineChange() {
     EndChange();
 }
 
-void Editor::RepeatLastChange(std::size_t count) {
+void Editor::ShiftMarksForInsertedLines(std::size_t row, std::size_t count) {
+    if (count == 0) {
+        return;
+    }
+    for (auto& entry : marks_) {
+        if (entry.second.row_ >= row) {
+            entry.second.row_ += count;
+        }
+    }
+}
+
+std::vector<KeyEvent> Editor::BuildReplayKeys(std::optional<std::size_t> count) const {
+    if (!count.has_value() || last_change_keys_.empty()) {
+        return last_change_keys_;
+    }
+    std::vector<KeyEvent> keys = last_change_keys_;
+    std::size_t prefix = 0;
+    if (keys.size() >= 2 && keys[0].IsCharacter('"')) {
+        prefix = 2; //寄存器前缀不属于计数
+    }
+    std::size_t index = prefix;
+    while (index < keys.size() && keys[index].code_ == KeyCode::Character &&
+           keys[index].value_ >= '0' && keys[index].value_ <= '9') {
+        ++index;
+    }
+
+    std::vector<KeyEvent> result;
+    result.insert(result.end(), keys.begin(), keys.begin() + static_cast<std::ptrdiff_t>(prefix));
+    const std::string digits = std::to_string(*count);
+    for (char digit : digits) {
+        result.push_back(KeyEvent::Character(digit));
+    }
+    result.insert(result.end(), keys.begin() + static_cast<std::ptrdiff_t>(index), keys.end());
+    return result;
+}
+
+void Editor::RepeatLastChange(std::optional<std::size_t> count) {
     if (last_change_keys_.empty()) {
         return;
     }
-    if (count == 0) {
-        count = 1;
-    }
-    const std::vector<KeyEvent> keys = last_change_keys_;
+    const std::vector<KeyEvent> keys = BuildReplayKeys(count);
+    const std::vector<std::string> before = buffer_.GetLines();
+
     normal_parser_.Reset();
     command_keys_.clear();
 
     BeginChange();
     ++suspend_change_depth_;
-    for (std::size_t i = 0; i < count; ++i) {
-        ReplayKeys(keys);
-    }
+    ReplayKeys(keys);
     --suspend_change_depth_;
     EndChange();
 
     normal_parser_.Reset();
     command_keys_.clear();
+
+    //成功重复时,新的计数成为下一次.的默认
+    if (buffer_.GetLines() != before) {
+        last_change_keys_ = keys;
+    }
 }
 
 void Editor::FinishCommand() {
     if (replay_depth_ == 0) {
-        if (!repeat_running_ && !suppress_record_ &&
-            buffer_.GetChangeCount() != command_change_base_) {
+        const bool changed = buffer_.GetLines() != command_start_lines_;
+        if (!repeat_running_ && !suppress_record_ && changed) {
             last_change_keys_ = command_keys_;
         }
         repeat_running_ = false;

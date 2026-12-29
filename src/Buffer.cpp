@@ -11,18 +11,23 @@ Buffer::Buffer(const std::filesystem::path& path){
     path_ = path; //记住打开的文件路径,后面Save和GetDisplayName都要用
     if (path.empty()) {
         lines_.push_back("");
+        empty_file_ = true;
     } else {
         std::ifstream file(path);
         if (!file.is_open()) {
             lines_.push_back("");
+            empty_file_ = true;
         } else {
+            bool read_any = false;
             std::string line;
             while (std::getline(file, line)) {
                 lines_.push_back(line);
+                read_any = true;
             }
             if (lines_.empty()) {
                 lines_.push_back("");
             }
+            empty_file_ = !read_any;
         }
     }
 }
@@ -34,6 +39,7 @@ Buffer::Buffer(std::vector<std::string> lines, std::filesystem::path path) {
     if (lines_.empty()) {
         lines_.push_back("");
     }
+    empty_file_ = lines_.size() == 1 && lines_[0].empty();
 }
 
 std::size_t Buffer::GetLineCount() const {
@@ -103,12 +109,22 @@ void Buffer::Save() {
     //把文件内容保存, 直接调用WriteTo方法
     WriteTo(path_);
     is_modified_ = false; //标记文件已保存
+    if (!(lines_.size() == 1 && lines_[0].empty())) {
+        empty_file_ = false;
+    }
 }
 
 void Buffer::SaveAs(const std::filesystem::path& path) {
     WriteTo(path);
-    path_ = path; //更新当前Buffer的路径
+    //Vim中只有“无名缓冲区”第一次命名写入才会改变当前文件名;
+    //已有文件名时 :w other 只是另存一份,当前文件名保持不变
+    if (path_.empty()) {
+        path_ = path;
+    }
     is_modified_ = false; //标记文件已保存
+    if (!(lines_.size() == 1 && lines_[0].empty())) {
+        empty_file_ = false;
+    }
 }
 
 
@@ -118,9 +134,9 @@ void Buffer::WriteTo(const std::filesystem::path& path) const {
         throw std::runtime_error("Failed to open file for writing: " + path.string());
     }
 
-    // 如果是一个空文件（只包含一个空字符串），直接返回，不写入任何字节
-    // 这可以防止空文件在保存时被意外写入一个 '\n'
-    if (lines_.size() == 1 && lines_[0].empty()) {
+    // 只有“本来就是0字节、且没有被修改过”的空缓冲区才写0字节;
+    // 一个真正的空行(文件内容是"\n")要原样保留
+    if (lines_.size() == 1 && lines_[0].empty() && empty_file_ && !is_modified_) {
         return;
     }
 
