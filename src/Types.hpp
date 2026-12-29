@@ -31,19 +31,48 @@ struct Viewport {
     size_t columns_{1};
 };
 
-//分别表示普通模式、插入模式和冒号命令行模式
+//分别表示普通模式、插入模式、冒号命令行模式和可视模式
 enum class Mode {
     Normal,
     Insert,
     CommandLine,
+    Visual,
 };
 
-//Basic中支持的四个移动方向,可以由hjkl等按键生成
+//Basic中只用到前四个;后面的是Advanced必需的光标移动,由按键生成
 enum class Motion {
     Left,
     Down,
     Up,
     Right,
+    LineStart,          // 0
+    LineEnd,            // $
+    FirstNonBlank,      // ^
+    FileStart,          // gg
+    FileEnd,            // G
+    WordForward,        // w
+    WordEnd,            // e
+    WordBackward,       // b
+    WordEndBackward,    // ge
+    BigWordForward,     // W
+    BigWordEnd,         // E
+    BigWordBackward,    // B
+    BigWordEndBackward, // gE
+    MatchBracket,       // %
+};
+
+//一个motion被操作符消费时,决定它覆盖字符区间的方式
+enum class MotionType {
+    CharwiseExclusive, // 到目标字符之前为止,如 w,h,l
+    CharwiseInclusive, // 包含目标字符,如 e,$,%
+    Linewise,          // 整行,如 j,k,gg,G
+};
+
+//一段文本区间:字符区间是左闭右开的,整行区间用[begin.row_, end.row_)表示
+struct TextRange {
+    Position begin_{};
+    Position end_{};
+    bool linewise_{false};
 };
 
 } // namespace sjtu

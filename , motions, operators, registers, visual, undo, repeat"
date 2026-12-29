@@ -1,0 +1,13 @@
+ src/Buffer.cpp     |  245 [32m++++++++++[m[31m--[m
+ src/Buffer.hpp     |   20 [32m+[m[31m-[m
+ src/Command.cpp    |  399 [32m+++++++++++++++++[m[31m--[m
+ src/Command.hpp    |   96 [32m++++[m[31m-[m
+ src/Editor.cpp     | 1061 [32m++++++++++++++++++++++++++++++++++++++++++++[m[31m-----[m
+ src/Editor.hpp     |   88 [32m+++[m[31m-[m
+ src/Renderer.cpp   |   15 [32m+[m[31m-[m
+ src/Renderer.hpp   |    5 [32m+[m[31m-[m
+ src/TextLayout.hpp |    9 [32m+[m[31m-[m
+ src/Types.hpp      |   35 [32m+[m[31m-[m
+ src/Window.cpp     |   89 [32m+++[m[31m--[m
+ src/Window.hpp     |    9 [32m+[m[31m-[m
+ 12 files changed, 1830 insertions(+), 241 deletions(-)

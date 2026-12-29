@@ -6,6 +6,9 @@ Window保存光标位置和正文的可见区域,根据Buffer的行数和行长�
 #ifndef MINIVIM_WINDOW_HPP
 #define MINIVIM_WINDOW_HPP
 
+#include <cstddef>
+#include <optional>
+
 #include "Buffer.hpp"
 #include "Types.hpp"
 
@@ -17,7 +20,8 @@ class Window {
 public:
     void Resize(ScreenSize terminal_size);
 
-    void ApplyMotion(const Buffer& buffer, Motion motion);
+    //count为nullopt表示用户没有输入计数;具体落点由Motions模块计算
+    void ApplyMotion(const Buffer& buffer, Motion motion, std::optional<std::size_t> count = std::nullopt);
 
     void EnsureCursorVisible(const Buffer& buffer);
 
@@ -31,6 +35,7 @@ private:
     void MoveRight(const Buffer& buffer, size_t count);
     void MoveUp(const Buffer& buffer, size_t count);
     void MoveDown(const Buffer& buffer, size_t count);
+    void ClampCursor(const Buffer& buffer);
 
     Position cursor_{}; //Buffer中的光标位置
     Viewport viewport_{}; //正文可见区域及其滚动偏移

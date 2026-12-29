@@ -1,10 +1,13 @@
 #include "Renderer.hpp"
+
+#include <algorithm>
+
 #include "TextLayout.hpp"
 
 namespace sjtu {
 
 //我们在Render中保留了所有需要用到控制序列的部分逻辑,你不应该修改它们.
-//啥是控制序列?它们是嵌入在文本流中的“指令”,告诉终端执行特定操作(比如移动光标、改变文字颜色、清屏或清除行内容).   
+//啥是控制序列?它们是嵌入在文本流中的“指令”,告诉终端执行特定操作(比如移动光标、改变文字颜色、清屏或清除行内容).
 namespace {
 
 void AppendClearedLine(std::string& frame, std::string_view contents, std::size_t width, bool newline) {
@@ -51,7 +54,7 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
                 visible = display_line.substr(viewport.left_, width);
             }
             AppendClearedLine(frame, visible, width, true);
-        }   
+        }
     }
 
     std::string bottom;
@@ -61,6 +64,8 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
         bottom = state.message_;
     } else if (state.mode_ == Mode::Insert) {
         bottom = "-- INSERT --";
+    } else if (state.mode_ == Mode::Visual) {
+        bottom = "-- VISUAL --";
     }
     AppendClearedLine(frame, bottom, width, false);
     //这里是提示3中的部分
@@ -75,7 +80,7 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
     if (state.mode_ == Mode::CommandLine) {
         //CommandLine 模式：光标在最后一行，列号为 1 加上已输入命令长度 + 1
         cursor_row = viewport.rows_ + 1;
-        cursor_column = state.command_.size() + 2; 
+        cursor_column = state.command_.size() + 2;
     } else {
         //普通模式和插入模式：根据视口偏移计算
         if (cursor.row_ >= viewport.top_) {
@@ -105,7 +110,7 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
 std::string Renderer::ExpandForDisplay(std::string_view line) {
     //从左到右扫描buffer中一整行的实际内容,并扩展到render应该输出的视图
     //你应该在Render中调用这个函数,并把函数返回的结果按照视口剪切用于Render的某些行
-std::string display;
+    std::string display;
     std::size_t column = 0;
     for (char ch : line) {
         if (ch == '\t') {

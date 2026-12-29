@@ -1,4 +1,6 @@
 #include "Window.hpp"
+
+#include "Motions.hpp"
 #include "TextLayout.hpp"
 
 #include <algorithm>
@@ -14,39 +16,24 @@ void Window::Resize(ScreenSize terminal_size) {
     viewport_.columns_ = (terminal_size.columns_ > 0) ? terminal_size.columns_ : 1;
 }
 
-void Window::ApplyMotion(const Buffer& buffer, Motion motion) {
-    //1. 根据方向调用对应的移动函数,Basic中每次移动一步,在Advanced中你可以改变count/添加别的case
-    //2. 将行列限制在Normal模式的合法范围内(Buffer应始终至少有一行)
-    //3. 调整视口,让移动后的光标可见(EnsureCursorVisible)
-    switch (motion) {
-        case Motion::Left:
-            MoveLeft(buffer, 1);
-            break;
-        case Motion::Right:
-            MoveRight(buffer, 1);
-            break;
-        case Motion::Up:
-            MoveUp(buffer, 1);
-            break;
-        case Motion::Down:
-            MoveDown(buffer, 1);
-            break;
-        default:
-            break;
+void Window::ApplyMotion(const Buffer& buffer, Motion motion, std::optional<std::size_t> count) {
+    //竖直移动单独处理:它们必须保留desired_column_,经过短行后再回来还能恢复目标列
+    if (motion == Motion::Up) {
+        MoveUp(buffer, count.value_or(1));
+        ClampCursor(buffer);
+        EnsureCursorVisible(buffer);
+        return;
     }
-    //限制行列在合法范围内
-    if (buffer.GetLineCount() == 0) {
-        cursor_.row_ = 0;
-        cursor_.column_ = 0;
-    } else {
-        cursor_.row_ = std::min(cursor_.row_, buffer.GetLineCount() - 1);
-        //cursor_.column_ = std::min(cursor_.column_, buffer.GetLineAt(cursor_.row_).size() - 1);
-        std::size_t max_col = 0;
-        std::size_t line_size = buffer.GetLineAt(cursor_.row_).size();
-        if (line_size > 0) max_col = line_size - 1;
-        cursor_.column_ = std::min(cursor_.column_, max_col);
+    if (motion == Motion::Down) {
+        MoveDown(buffer, count.value_or(1));
+        ClampCursor(buffer);
+        EnsureCursorVisible(buffer);
+        return;
     }
-    EnsureCursorVisible(buffer);
+
+    //其余移动的落点交给Motions统一计算,SetCursor负责钳制列并更新curswant
+    const Position target = ComputeMotionTarget(buffer, cursor_, motion, count, desired_column_);
+    SetCursor(buffer, target, false);
 }
 
 void Window::EnsureCursorVisible(const Buffer& buffer) {
@@ -63,7 +50,7 @@ void Window::EnsureCursorVisible(const Buffer& buffer) {
     if (render_column < viewport_.left_) {
         viewport_.left_ = render_column;
     } else if (render_column >= viewport_.left_ + viewport_.columns_) {
-        viewport_.left_ = render_column - viewport_.columns_ + 1;   
+        viewport_.left_ = render_column - viewport_.columns_ + 1;
     }
 }
 
@@ -89,7 +76,7 @@ void Window::SetCursor(const Buffer& buffer, Position position, bool allow_line_
     }
 
     const std::string& line = buffer.GetLineAt(position.row_);
-    std::size_t max_column = 0; 
+    std::size_t max_column = 0;
     if (!line.empty()) {
         max_column = allow_line_end ? line.size() : line.size() - 1;
     }
@@ -98,10 +85,24 @@ void Window::SetCursor(const Buffer& buffer, Position position, bool allow_line_
     cursor_.row_ = position.row_;
     cursor_.column_ = new_column;
     desired_column_ = BufferColumnToRenderColumn(line, new_column);
-    
+
     EnsureCursorVisible(buffer);
+}
 
-
+void Window::ClampCursor(const Buffer& buffer) {
+    //竖直移动后可能落在“行尾之后”的列上(Normal模式不允许),这里统一钳制
+    if (buffer.GetLineCount() == 0) {
+        cursor_ = Position{0, 0};
+        return;
+    }
+    if (cursor_.row_ >= buffer.GetLineCount()) {
+        cursor_.row_ = buffer.GetLineCount() - 1;
+    }
+    const std::string& line = buffer.GetLineAt(cursor_.row_);
+    const std::size_t max_column = line.empty() ? 0 : line.size() - 1;
+    if (cursor_.column_ > max_column) {
+        cursor_.column_ = max_column;
+    }
 }
 
 
@@ -122,24 +123,24 @@ void Window::MoveRight(const Buffer& buffer, std::size_t count) {
 
     const std::string& line = buffer.GetLineAt(cursor_.row_);
     std::size_t max_column = line.empty() ? 0 : line.size() - 1;
-    
+
     std::size_t free_space = cursor_.column_ < max_column ? max_column - cursor_.column_ : 0;
     std::size_t new_column = cursor_.column_ + std::min(count, free_space);
-    
+
     Position target_position{cursor_.row_, new_column};
-    SetCursor(buffer, target_position, false);  
+    SetCursor(buffer, target_position, false);
 }
 
 
 void Window::MoveUp(const Buffer& buffer, std::size_t count) {
     //先算目标行,最多到第一行,再将期望的显示列换算成目标行的字符下标
-    //经过短行时*不要更新desired_screen_column_*,这样继续移动到长行时能回到原来的列
+    //经过短行时*不要更新desired_column_*,这样继续移动到长行时能回到原来的列
     if (buffer.GetLineCount() == 0) return;
-    if (count == 0) return; 
+    if (count == 0) return;
 
     std::size_t target_row = cursor_.row_ >= count ? cursor_.row_ - count : 0;
     if (target_row == cursor_.row_) return; //没有移动
-    
+
     const std::string& target_line = buffer.GetLineAt(target_row);
     std::size_t target_column = RenderColumnToBufferColumn(target_line, desired_column_);
     cursor_.row_ = target_row;
@@ -148,14 +149,14 @@ void Window::MoveUp(const Buffer& buffer, std::size_t count) {
 }
 
 void Window::MoveDown(const Buffer& buffer, std::size_t count) {
-    //先算目标行,最多到最后一行,再根据desired_screen_column_寻找目标字符
+    //先算目标行,最多到最后一行,再根据desired_column_寻找目标字符
     //与向上移动一样,保留期望显示列
     if (buffer.GetLineCount() == 0) return;
     if (count == 0) return;
 
     std::size_t max_row = buffer.GetLineCount() - 1;
     std::size_t target_row = std::min(cursor_.row_ + count, max_row);
-    
+
     if (target_row == cursor_.row_) return; //没有移动
     const std::string& target_line = buffer.GetLineAt(target_row);
     std::size_t target_column = RenderColumnToBufferColumn(target_line, desired_column_);

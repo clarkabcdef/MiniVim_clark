@@ -11,6 +11,7 @@ Renderer把Buffer中的内容、Window中的可见区域和Editor的状态拼成
 #include "Window.hpp"
 
 #include <string>
+#include <string_view>
 
 namespace sjtu {
 
@@ -28,7 +29,7 @@ public:
 
 private:
     //将一行内容展开为可显示的字符,主要处理Tab的宽度
-    static std::string ExpandForDisplay(std::string_view line); 
+    static std::string ExpandForDisplay(std::string_view line);
 };
 
 } // namespace sjtu

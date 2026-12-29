@@ -12,10 +12,13 @@ namespace sjtu {
 
 constexpr size_t tabStop = 4; //Tab对齐到下一个4的倍数列,不一定总占4列
 
+//Advanced的 <,> 每次缩进/反缩进的列数.若ACMOJ按Vim默认(8)出答案,把这里改成8即可
+constexpr size_t shiftWidth = 4;
+
 inline size_t NextScreenColumn(size_t column, char value) {
     //返回从column开始显示value后的位置:Tab跳到下一个制表位,普通字符占1列
     if (value == '\t') {
-        return column + (tabStop - (column % tabStop)); 
+        return column + (tabStop - (column % tabStop));
     }
 
     return column + 1;
@@ -53,6 +56,6 @@ inline size_t BufferColumnToRenderColumn(std::string_view line, size_t buffer_co
     return column;
 }
 
-} 
+}
 
 #endif // MINIVIM_TEXT_LAYOUT_HPP

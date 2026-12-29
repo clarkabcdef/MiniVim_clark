@@ -1,24 +1,28 @@
+#include <algorithm>
 #include <fstream>
+#include <stdexcept>
+#include <utility>
 
 #include "Buffer.hpp"
 
 namespace sjtu {
 
 Buffer::Buffer(const std::filesystem::path& path){
-    //从path指向的文件构造Buffer,你需要打开文件并且把文件内容填充进Buffer,并正确初始化一些状态.
-    //注意path可能为空的边界情况
+    path_ = path; //记住打开的文件路径,后面Save和GetDisplayName都要用
     if (path.empty()) {
-        //如果path为空,则表示新建一个空文件,此时lines_应该包含一个空的string作为占位
-        lines_.push_back("");//或emplace_back("")
+        lines_.push_back("");
     } else {
-        //如果path不为空,则表示打开一个已有的文件,此时需要读取文件内容并填充进lines_
         std::ifstream file(path);
         if (!file.is_open()) {
-            throw std::runtime_error("Failed to open file: " + path.string());
-        }
-        std::string line;
-        while (std::getline(file, line)) {
-            lines_.push_back(line);
+            lines_.push_back("");
+        } else {
+            std::string line;
+            while (std::getline(file, line)) {
+                lines_.push_back(line);
+            }
+            if (lines_.empty()) {
+                lines_.push_back("");
+            }
         }
     }
 }
@@ -27,13 +31,10 @@ Buffer::Buffer(std::vector<std::string> lines, std::filesystem::path path) {
     //从lines构造Buffer,并设置path为文件路径
     lines_ = std::move(lines);
     path_ = std::move(path);
+    if (lines_.empty()) {
+        lines_.push_back("");
+    }
 }
-/*AI:可以写：
-Buffer::Buffer(std::vector<std::string> lines, std::filesystem::path path) 
-    ：lines_(std::move(lines)), path_(std::move(path)) {
-    //构造函数体可以为空，因为成员初始化列表已经完成了初始化
-}
-*/
 
 std::size_t Buffer::GetLineCount() const {
     //返回文件行数
@@ -65,7 +66,7 @@ void Buffer::InsertCharacter(std::size_t row, std::size_t column, char value) {
     if (column > lines_[row].size()) return; //越界检查可以在行尾插入字符
 
     lines_[row].insert(lines_[row].begin() + column, value);
-    is_modified_ = true; //标记文件已被修改!!!
+    MarkChanged(row); //标记文件已被修改!!!
 }
 
 void Buffer::EraseCharacter(std::size_t row, std::size_t column) {
@@ -74,28 +75,28 @@ void Buffer::EraseCharacter(std::size_t row, std::size_t column) {
     if (column >= lines_[row].size()) return; //越界检查
 
     lines_[row].erase(lines_[row].begin() + column);
-    is_modified_ = true; //标记文件已被修改!!!
+    MarkChanged(row); //标记文件已被修改!!!
 }
 
 void Buffer::SplitLine(std::size_t row, std::size_t column) {
     //在第row行第col列分割,即在此处敲了回车键
     if (row >= lines_.size())    return; //越界检查
-    if (column > lines_[row].size()) return; 
+    if (column > lines_[row].size()) return;
 
     std::string current_line = lines_[row];
     std::string next_line = current_line.substr(column); //获取分割后的新行;substr(起始位置，长度)
     lines_[row] = current_line.substr(0, column); //保留分割前的部分
     lines_.insert(lines_.begin() + row + 1, next_line); //在当前行下方插入新行
-    is_modified_ = true; //标记文件已被修改!!!
+    MarkChanged(row); //标记文件已被修改!!!
 }
 
 void Buffer::JoinLine(std::size_t row) {
     //把第row + 1行合并进第row行
     if (row + 1 >= lines_.size()) return; //越界检查
-    
+
     lines_[row] += lines_[row + 1]; //将下一行内容追加到当前行
     lines_.erase(lines_.begin() + row + 1); //删除下一行
-    is_modified_ = true; //标记文件已被修改!!!
+    MarkChanged(row);
 }
 
 void Buffer::Save() {
@@ -112,15 +113,201 @@ void Buffer::SaveAs(const std::filesystem::path& path) {
 
 
 void Buffer::WriteTo(const std::filesystem::path& path) const {
-   //实际将缓冲区中的内容写入path指向的文件中
-   std::ofstream ofs(path);//打开path,如果文件不存在则创建,如果存在则覆盖
-    //ofs就像连接line和内存间的管道
-   if (!ofs.is_open()) {
+    std::ofstream ofs(path, std::ios::binary);
+    if (!ofs.is_open()) {
         throw std::runtime_error("Failed to open file for writing: " + path.string());
     }
-    for (const auto& line : lines_) {//for (循环变量说明 : 容器) {}
-        ofs << line << '\n'; //写入每行内容并添加换行符
+
+    // 如果是一个空文件（只包含一个空字符串），直接返回，不写入任何字节
+    // 这可以防止空文件在保存时被意外写入一个 '\n'
+    if (lines_.size() == 1 && lines_[0].empty()) {
+        return;
+    }
+
+    // 根据助教要求，每行后面都跟一个换行符
+    for (std::size_t i = 0; i < lines_.size(); ++i) {
+        ofs << lines_[i] << '\n';
     }
 }
+
+//Advanced新增的接口
+
+void Buffer::MarkChanged(std::size_t row) {
+    is_modified_ = true;
+    ++change_count_;
+    last_changed_row_ = row;
+}
+
+std::vector<std::string> Buffer::GetLines() const { return lines_; }
+
+void Buffer::RestoreLines(std::vector<std::string> lines, bool modified) {
+    if (lines.empty()) {
+        lines.push_back("");
+    }
+    lines_ = std::move(lines);
+    is_modified_ = modified;
+    ++change_count_;
+    last_changed_row_ = 0;
+}
+
+void Buffer::SetLineText(std::size_t row, std::string text) {
+    if (row >= lines_.size()) {
+        return;
+    }
+    lines_[row] = std::move(text);
+    MarkChanged(row);
+}
+
+void Buffer::SetCharacter(std::size_t row, std::size_t column, char value) {
+    if (row >= lines_.size() || column >= lines_[row].size()) {
+        return;
+    }
+    lines_[row][column] = value;
+    MarkChanged(row);
+}
+
+void Buffer::InsertLine(std::size_t row, std::string text) {
+    if (row > lines_.size()) {
+        row = lines_.size();
+    }
+    lines_.insert(lines_.begin() + static_cast<std::ptrdiff_t>(row), std::move(text));
+    MarkChanged(row);
+}
+
+void Buffer::DeleteLineRange(std::size_t row, std::size_t count) {
+    if (row >= lines_.size() || count == 0) {
+        return;
+    }
+    const std::size_t end = std::min(row + count, lines_.size());
+    lines_.erase(lines_.begin() + static_cast<std::ptrdiff_t>(row),
+                 lines_.begin() + static_cast<std::ptrdiff_t>(end));
+    if (lines_.empty()) {
+        lines_.push_back("");
+    }
+    MarkChanged(row < lines_.size() ? row : lines_.size() - 1);
+}
+
+std::string Buffer::GetCharwiseText(const TextRange& range) const {
+    if (lines_.empty()) {
+        return {};
+    }
+    Position begin = range.begin_;
+    Position end = range.end_;
+    if (begin.row_ >= lines_.size()) {
+        return {};
+    }
+    if (end.row_ >= lines_.size()) {
+        end = Position{lines_.size() - 1, lines_.back().size()};
+    }
+    begin.column_ = std::min(begin.column_, lines_[begin.row_].size());
+    end.column_ = std::min(end.column_, lines_[end.row_].size());
+
+    if (begin.row_ == end.row_) {
+        if (end.column_ <= begin.column_) {
+            return {};
+        }
+        return lines_[begin.row_].substr(begin.column_, end.column_ - begin.column_);
+    }
+
+    std::string text = lines_[begin.row_].substr(begin.column_);
+    for (std::size_t row = begin.row_ + 1; row < end.row_; ++row) {
+        text += '\n';
+        text += lines_[row];
+    }
+    text += '\n';
+    text += lines_[end.row_].substr(0, end.column_);
+    return text;
+}
+
+void Buffer::DeleteText(const TextRange& range) {
+    if (lines_.empty()) {
+        return;
+    }
+    if (range.linewise_) {
+        const std::size_t begin = std::min(range.begin_.row_, lines_.size());
+        const std::size_t end = std::min(range.end_.row_, lines_.size());
+        if (end <= begin) {
+            return;
+        }
+        lines_.erase(lines_.begin() + static_cast<std::ptrdiff_t>(begin),
+                     lines_.begin() + static_cast<std::ptrdiff_t>(end));
+        if (lines_.empty()) {
+            lines_.push_back("");
+        }
+        MarkChanged(begin < lines_.size() ? begin : lines_.size() - 1);
+        return;
+    }
+
+    Position begin = range.begin_;
+    Position end = range.end_;
+    if (begin.row_ >= lines_.size()) {
+        return;
+    }
+    begin.column_ = std::min(begin.column_, lines_[begin.row_].size());
+    if (end.row_ >= lines_.size()) {
+        end = Position{lines_.size() - 1, lines_.back().size()};
+    }
+    end.column_ = std::min(end.column_, lines_[end.row_].size());
+
+    if (begin.row_ == end.row_) {
+        if (end.column_ <= begin.column_) {
+            return;
+        }
+        lines_[begin.row_].erase(begin.column_, end.column_ - begin.column_);
+        MarkChanged(begin.row_);
+        return;
+    }
+
+    std::string merged = lines_[begin.row_].substr(0, begin.column_) +
+                         lines_[end.row_].substr(end.column_);
+    lines_[begin.row_] = std::move(merged);
+    lines_.erase(lines_.begin() + static_cast<std::ptrdiff_t>(begin.row_ + 1),
+                 lines_.begin() + static_cast<std::ptrdiff_t>(end.row_ + 1));
+    MarkChanged(begin.row_);
+}
+
+void Buffer::InsertTextAt(Position position, const std::string& text) {
+    if (lines_.empty()) {
+        lines_.push_back("");
+    }
+    if (position.row_ >= lines_.size()) {
+        position.row_ = lines_.size() - 1;
+    }
+    std::string& line = lines_[position.row_];
+    if (position.column_ > line.size()) {
+        position.column_ = line.size();
+    }
+
+    std::vector<std::string> parts;
+    std::string current;
+    for (char value : text) {
+        if (value == '\n') {
+            parts.push_back(current);
+            current.clear();
+        } else {
+            current.push_back(value);
+        }
+    }
+    parts.push_back(current);
+
+    if (parts.size() == 1) {
+        line.insert(position.column_, parts[0]);
+        MarkChanged(position.row_);
+        return;
+    }
+
+    const std::string tail = line.substr(position.column_);
+    line = line.substr(0, position.column_) + parts[0];
+    for (std::size_t i = 1; i + 1 < parts.size(); ++i) {
+        lines_.insert(lines_.begin() + static_cast<std::ptrdiff_t>(position.row_ + i), parts[i]);
+    }
+    lines_.insert(lines_.begin() + static_cast<std::ptrdiff_t>(position.row_ + parts.size() - 1),
+                  parts.back() + tail);
+    MarkChanged(position.row_);
+}
+
+std::size_t Buffer::GetChangeCount() const { return change_count_; }
+
+std::size_t Buffer::GetLastChangedRow() const { return last_changed_row_; }
 
 } // namespace sjtu
