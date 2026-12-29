@@ -69,15 +69,6 @@ void Editor::ProcessKey(KeyEvent key) {
         return;
     }
 
-    if (recording_) {
-        //录制期间按 q 结束录制;但 q 作为 r 的参数等未完成命令的一部分时要原样记录
-        if (mode_ == Mode::Normal && key.IsCharacter('q') && !normal_parser_.HasPending()) {
-            StopMacro();
-            return;
-        }
-        recorded_keys_.push_back(key);
-    }
-
     switch (mode_) {
     case Mode::Insert:
         HandleInsert(key);
@@ -227,21 +218,6 @@ void Editor::Execute(const EditorAction& action) {
         return;
     case ActionKind::ScrollHalfUp:
         window_.ScrollHalfUp(buffer_, action.count_);
-        return;
-    case ActionKind::StartMacro:
-        if (action.character_.has_value()) {
-            StartMacro(*action.character_);
-        }
-        return;
-    case ActionKind::PlayMacro:
-        if (action.character_.has_value()) {
-            PlayMacro(*action.character_, action.count_.value_or(1));
-        }
-        return;
-    case ActionKind::PlayLastMacro:
-        if (last_recorded_register_ != 0) {
-            PlayMacro(last_recorded_register_, action.count_.value_or(1));
-        }
         return;
     case ActionKind::EnterVisual:
         EnterVisual();
@@ -1739,111 +1715,8 @@ void Editor::UndoLineChange() {
     EndChange();
 }
 
-std::string Editor::RecordedKeysToText() const {
-    std::string text;
-    for (const KeyEvent& key : recorded_keys_) {
-        if (key.code_ == KeyCode::Character) {
-            text.push_back(key.value_);
-        } else if (key.code_ == KeyCode::Enter) {
-            text.push_back('\n');
-        } else if (key.code_ == KeyCode::Backspace) {
-            text.push_back('\b');
-        } else if (key.code_ == KeyCode::Escape) {
-            text.push_back('\x1b');
-        }
-    }
-    return text;
-}
-
-std::vector<KeyEvent> Editor::TextToKeys(const std::string& text) const {
-    std::vector<KeyEvent> keys;
-    for (char value : text) {
-        if (value == '\n') {
-            keys.push_back(KeyEvent{KeyCode::Enter, 0});
-        } else if (value == '\b') {
-            keys.push_back(KeyEvent{KeyCode::Backspace, 0});
-        } else if (value == '\x1b') {
-            keys.push_back(KeyEvent{KeyCode::Escape, 0});
-        } else {
-            keys.push_back(KeyEvent::Character(value));
-        }
-    }
-    return keys;
-}
-
-void Editor::StartMacro(char name) {
-    recording_ = true;
-    recording_register_ = name;
-    recorded_keys_.clear();
-}
-
-void Editor::StopMacro() {
-    if (!recording_) {
-        return;
-    }
-    recording_ = false;
-
-    RegisterContent content;
-    content.linewise_ = false;
-    const std::string text = RecordedKeysToText();
-    std::string current;
-    for (char value : text) {
-        if (value == '\n') {
-            content.lines_.push_back(current);
-            current.clear();
-        } else {
-            current.push_back(value);
-        }
-    }
-    content.lines_.push_back(current);
-    registers_.SetNamed(recording_register_, content);
-
-    last_recorded_register_ = recording_register_;
-    recorded_keys_.clear();
-    command_keys_.clear();
-}
-
-void Editor::PlayMacro(char name, std::size_t count) {
-    if (name == '@') {
-        if (last_played_register_ == 0) {
-            return;
-        }
-        name = last_played_register_;
-    }
-    if (name < 'a' || name > 'z') {
-        return;
-    }
-
-    RegisterContent content;
-    if (!registers_.TryGetNamed(name, content)) {
-        return; //未设置的寄存器什么都不做
-    }
-    std::string text;
-    for (std::size_t i = 0; i < content.lines_.size(); ++i) {
-        if (i > 0) {
-            text.push_back('\n');
-        }
-        text += content.lines_[i];
-    }
-    const std::vector<KeyEvent> keys = TextToKeys(text);
-    last_played_register_ = name;
-    if (keys.empty()) {
-        return;
-    }
-
+void Editor::ShiftMarksForInsertedLines(std::size_t row, std::size_t count) {
     if (count == 0) {
-        count = 1;
-    }
-    BeginChange();
-    ++suspend_change_depth_;
-    for (std::size_t i = 0; i < count; ++i) {
-        ReplayKeys(keys);
-    }
-    --suspend_change_depth_;
-    EndChange();
-}
-
-void Editor::ShiftMarksForInsertedLines(std::size_t row, std::size_t count) {    if (count == 0) {
         return;
     }
     for (auto& entry : marks_) {
