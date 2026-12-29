@@ -332,6 +332,8 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
         return WithMotion(Motion::Up);
     case KeyCode::ArrowDown:
         return WithMotion(Motion::Down);
+    case KeyCode::Enter:
+        return WithMotion(Motion::NextLineFirstNonBlank);
     case KeyCode::Delete: {
         EditorAction action;
         action.kind_ = ActionKind::DeleteChar;

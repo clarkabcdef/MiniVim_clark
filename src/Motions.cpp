@@ -443,30 +443,55 @@ Position ComputeMotionTarget(const Buffer& buffer, Position from, Motion motion,
         position.column_ = FirstNonBlankColumn(buffer.GetLineAt(position.row_));
         return position;
     }
+    case Motion::NextLineFirstNonBlank: {
+        position.row_ = std::min(position.row_ + 1, last_row);
+        position.column_ = FirstNonBlankColumn(buffer.GetLineAt(position.row_));
+        return position;
+    }
     case Motion::WordForward:
         return RepeatStep(position, repeat,
                           [&buffer](Position p) { return StepWordForward(buffer, p, false); });
     case Motion::WordEnd:
         return RepeatStep(position, repeat,
                           [&buffer](Position p) { return StepWordEnd(buffer, p, false); });
-    case Motion::WordBackward:
-        return RepeatStep(position, repeat,
-                          [&buffer](Position p) { return StepWordBackward(buffer, p, false); });
-    case Motion::WordEndBackward:
-        return RepeatStep(position, repeat,
-                          [&buffer](Position p) { return StepWordEndBackward(buffer, p, false); });
+    case Motion::WordBackward: {
+        Position result = RepeatStep(position, repeat,
+                                     [&buffer](Position p) { return StepWordBackward(buffer, p, false); });
+        if (SamePosition(result, position)) {
+            return {0, 0}; //没有上一个词:到文件第一行第一个字符
+        }
+        return result;
+    }
+    case Motion::WordEndBackward: {
+        Position result = RepeatStep(position, repeat,
+                                     [&buffer](Position p) { return StepWordEndBackward(buffer, p, false); });
+        if (SamePosition(result, position)) {
+            return {0, 0};
+        }
+        return result;
+    }
     case Motion::BigWordForward:
         return RepeatStep(position, repeat,
                           [&buffer](Position p) { return StepWordForward(buffer, p, true); });
     case Motion::BigWordEnd:
         return RepeatStep(position, repeat,
                           [&buffer](Position p) { return StepWordEnd(buffer, p, true); });
-    case Motion::BigWordBackward:
-        return RepeatStep(position, repeat,
-                          [&buffer](Position p) { return StepWordBackward(buffer, p, true); });
-    case Motion::BigWordEndBackward:
-        return RepeatStep(position, repeat,
-                          [&buffer](Position p) { return StepWordEndBackward(buffer, p, true); });
+    case Motion::BigWordBackward: {
+        Position result = RepeatStep(position, repeat,
+                                     [&buffer](Position p) { return StepWordBackward(buffer, p, true); });
+        if (SamePosition(result, position)) {
+            return {0, 0};
+        }
+        return result;
+    }
+    case Motion::BigWordEndBackward: {
+        Position result = RepeatStep(position, repeat,
+                                     [&buffer](Position p) { return StepWordEndBackward(buffer, p, true); });
+        if (SamePosition(result, position)) {
+            return {0, 0};
+        }
+        return result;
+    }
     case Motion::MatchBracket: {
         if (count.has_value()) {
             //{count}% 跳到文件的百分之count处,Vim的换算是(percent*行数+99)/100

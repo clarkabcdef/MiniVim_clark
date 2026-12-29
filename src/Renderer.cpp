@@ -38,11 +38,7 @@ void AppendVisualLine(std::string& frame, const std::string& display, std::size_
         if (want == highlighted) {
             return;
         }
-        if (want) {
-            frame += "\x1b[38;5;0m\x1b[48;5;248m";
-        } else {
-            frame += "\x1b[39m\x1b[49m";
-        }
+        frame += want ? "\x1b[7m" : "\x1b[27m";
         highlighted = want;
     };
 

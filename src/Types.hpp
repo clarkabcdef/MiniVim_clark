@@ -59,6 +59,7 @@ enum class Motion {
     BigWordBackward,    // B
     BigWordEndBackward, // gE
     MatchBracket,       // %
+    NextLineFirstNonBlank, // Normal模式的<CR>
 };
 
 //一个motion被操作符消费时,决定它覆盖字符区间的方式
