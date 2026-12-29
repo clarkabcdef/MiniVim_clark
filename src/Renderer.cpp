@@ -27,19 +27,23 @@ std::string CursorSequence(std::size_t row, std::size_t column) {
     return "\x1b[" + std::to_string(row) + ';' + std::to_string(column) + 'H';
 }
 
-//可视模式的一行:选中的格子(含光标所在格)整段用反色,
-//行为同Vim:光标只是终端叠加显示,不改变格子本身的属性;
-//行尾换行格和空行分隔格也要涂色
+//可视模式的一行:Vim的Visual用“前景0+背景248”的索引色,
+//光标所在格用默认颜色重绘(终端光标盖住它);行尾换行格和空行分隔格也要涂色
 void AppendVisualLine(std::string& frame, const std::string& display, std::size_t left,
                       std::size_t width, std::size_t selected_begin, std::size_t selected_end,
-                      bool newline_selected) {
+                      bool newline_selected, std::size_t cursor_begin, std::size_t cursor_end,
+                      bool cursor_is_newline) {
     bool highlighted = false;
     auto set_highlight = [&frame, &highlighted](bool want) {
         if (want == highlighted) {
             return;
         }
-        frame += want ? "\x1b[7m" : "\x1b[27m";
         highlighted = want;
+        if (want) {
+            frame += "\x1b[38;5;0m\x1b[48;5;248m";
+        } else {
+            frame += "\x1b[39m\x1b[49m";
+        }
     };
 
     for (std::size_t screen_column = 0; screen_column < width; ++screen_column) {
@@ -48,6 +52,12 @@ void AppendVisualLine(std::string& frame, const std::string& display, std::size_
         bool selected = display_column >= selected_begin && display_column < selected_end;
         if (newline_selected && display_column == display.size()) {
             selected = true;
+        }
+        if (selected && cursor_is_newline && display_column == display.size()) {
+            selected = false;
+        }
+        if (selected && display_column >= cursor_begin && display_column < cursor_end) {
+            selected = false;
         }
         set_highlight(selected);
         frame.push_back(value);
@@ -154,9 +164,31 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
                 }
             }
 
-            //Vim的Visual高亮覆盖整个选区,光标所在格同样涂色
+            //光标所在的那一格用默认颜色重绘:Vim把选区整段涂色,但终端光标
+            //盖住的那一列不涂;光标停在Tab上时只盖住Tab的最后一格
+            const Position cursor_position = window.GetCursor();
+            std::size_t cursor_begin = static_cast<std::size_t>(-1);
+            std::size_t cursor_end = 0;
+            bool cursor_is_newline = false;
+            if (buffer_row == cursor_position.row_) {
+                if (line_length == 0) {
+                    cursor_is_newline = true;
+                } else if (cursor_position.column_ < line_length) {
+                    if (line[cursor_position.column_] == '\t') {
+                        const std::size_t tab_end =
+                            BufferColumnToRenderColumn(line, cursor_position.column_ + 1);
+                        cursor_begin = tab_end > 0 ? tab_end - 1 : 0;
+                        cursor_end = tab_end;
+                    } else {
+                        cursor_begin = BufferColumnToRenderColumn(line, cursor_position.column_);
+                        cursor_end = cursor_begin + 1;
+                    }
+                }
+            }
+
             AppendVisualLine(frame, display_line, viewport.left_, width, selected_begin,
-                             selected_end, newline_selected);
+                             selected_end, newline_selected, cursor_begin, cursor_end,
+                             cursor_is_newline);
             ++screen_row;
             ++buffer_row;
         }
