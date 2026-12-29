@@ -31,6 +31,12 @@ void Window::ApplyMotion(const Buffer& buffer, Motion motion, std::optional<std:
         return;
     }
 
+    //{count}$ 在最后几行上行数不够时,Vim整条移动失败,光标和curswant都不变
+    if (motion == Motion::LineEnd && count.has_value() && *count > 1 &&
+        *count > buffer.GetLineCount() - cursor_.row_) {
+        return;
+    }
+
     //其余移动的落点交给Motions统一计算,SetCursor负责钳制列并更新curswant
     const Position target = ComputeMotionTarget(buffer, cursor_, motion, count, desired_column_);
     SetCursor(buffer, target, false);

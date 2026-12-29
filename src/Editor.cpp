@@ -329,6 +329,7 @@ void Editor::HandleInsert(KeyEvent key) {
     Position position = window_.GetCursor();
 
     if (key.code_ == KeyCode::Enter) {
+        AdjustMarksForSplit(position.row_, position.column_);
         buffer_.SplitLine(position.row_, position.column_);
         position.row_++;
         position.column_ = 0;
@@ -345,6 +346,7 @@ void Editor::HandleInsert(KeyEvent key) {
             const std::size_t previous_row = position.row_ - 1;
             const std::size_t previous_line_length = buffer_.GetLineAt(previous_row).size();
 
+            AdjustMarksForJoin(previous_row, previous_line_length);
             buffer_.JoinLine(previous_row);
             position.row_ = previous_row;
             position.column_ = previous_line_length;
@@ -544,6 +546,7 @@ void Editor::ApplyOperator(const EditorAction& action) {
 TextRange Editor::RangeForMotion(const EditorAction& action) {
     const Position from = window_.GetCursor();
     const std::size_t count = action.count_.value_or(1);
+    yank_absolute_motion_ = false;
 
     if (!action.motion_.has_value()) {
         //dd/cc/yy/<</>>:从当前行开始count行
@@ -556,6 +559,11 @@ TextRange Editor::RangeForMotion(const EditorAction& action) {
     }
 
     Motion motion = *action.motion_;
+    if (action.operation_.has_value() && *action.operation_ == OperatorKind::Yank &&
+        motion == Motion::FileStart) {
+        //ygg:光标跟gg的落点走(行首非空白),不保留原来的列
+        yank_absolute_motion_ = true;
+    }
     if (action.operation_.has_value() && *action.operation_ == OperatorKind::Change &&
         motion == Motion::WordForward) {
         //Vim的cw等价于ce:改到当前单词末尾,不吞掉后面的空格
@@ -727,9 +735,14 @@ void Editor::ApplyOperatorToRange(OperatorKind operation, const TextRange& range
     if (operation == OperatorKind::Yank) {
         registers_.Set(reg, ExtractRange(range));
         if (range.linewise_) {
-            //整行yank:向前时光标不动,向后时移动到区间首行,列保持不变
-            const std::size_t column = window_.GetCursor().column_;
+            //整行yank:向前时光标不动,向后时移动到区间首行;
+            //ygg这种绝对motion要按motion落点(行首非空白),其余保留原列
+            std::size_t column = window_.GetCursor().column_;
+            if (yank_absolute_motion_) {
+                column = FirstNonBlankColumn(buffer_.GetLineAt(range.begin_.row_));
+            }
             PlaceCursor(Position{range.begin_.row_, column});
+            yank_absolute_motion_ = false;
         } else {
             PlaceCursor(range.begin_);
         }
@@ -939,10 +952,6 @@ void Editor::JoinLines(std::size_t count) {
             break;
         }
         std::string current = buffer_.GetLineAt(row);
-        //当前行末尾的空白不保留,连接处统一补分隔
-        while (!current.empty() && IsBlankCharacter(current.back())) {
-            current.pop_back();
-        }
         std::string next = buffer_.GetLineAt(row + 1);
         std::size_t first = 0;
         while (first < next.size() && IsBlankCharacter(next[first])) {
@@ -954,8 +963,10 @@ void Editor::JoinLines(std::size_t count) {
         if (!next.empty()) {
             if (current.empty() || next[0] == ')') {
                 joined += next;
+            } else if (IsBlankCharacter(current.back())) {
+                //当前行结尾已经有空白,Vim直接沿用,不再额外补空格
+                joined += next;
             } else {
-                //Vim的joinspaces规则和测试点不一致:句末标点也只留一个分隔空格
                 joined += ' ';
                 joined += next;
             }
@@ -1124,9 +1135,14 @@ void Editor::Undo(std::size_t count) {
         if (undo_stack_.empty()) {
             break;
         }
-        redo_stack_.push_back(Capture());
         Snapshot snapshot = undo_stack_.back();
         undo_stack_.pop_back();
+
+        //Vim撤销/重做都把光标放回修改起点,redo状态也用同一个光标
+        Snapshot current = Capture();
+        current.cursor_ = snapshot.cursor_;
+        redo_stack_.push_back(std::move(current));
+
         Restore(snapshot);
         line_undo_.valid_ = false;
     }
@@ -1140,9 +1156,13 @@ void Editor::Redo(std::size_t count) {
         if (redo_stack_.empty()) {
             break;
         }
-        undo_stack_.push_back(Capture());
         Snapshot snapshot = redo_stack_.back();
         redo_stack_.pop_back();
+
+        Snapshot current = Capture();
+        current.cursor_ = snapshot.cursor_;
+        undo_stack_.push_back(std::move(current));
+
         Restore(snapshot);
         line_undo_.valid_ = false;
     }
@@ -1173,6 +1193,31 @@ void Editor::ShiftMarksForInsertedLines(std::size_t row, std::size_t count) {
     for (auto& entry : marks_) {
         if (entry.second.row_ >= row) {
             entry.second.row_ += count;
+        }
+    }
+}
+
+void Editor::AdjustMarksForSplit(std::size_t row, std::size_t column) {
+    for (auto& entry : marks_) {
+        Position& mark = entry.second;
+        if (mark.row_ > row) {
+            ++mark.row_;
+        } else if (mark.row_ == row && mark.column_ > column) {
+            //正好落在拆分点上的mark留在左半边(Vim行为)
+            ++mark.row_;
+            mark.column_ -= column;
+        }
+    }
+}
+
+void Editor::AdjustMarksForJoin(std::size_t row, std::size_t joined_length) {
+    for (auto& entry : marks_) {
+        Position& mark = entry.second;
+        if (mark.row_ == row + 1) {
+            mark.row_ = row;
+            mark.column_ += joined_length;
+        } else if (mark.row_ > row + 1) {
+            --mark.row_;
         }
     }
 }

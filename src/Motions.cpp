@@ -76,9 +76,21 @@ bool IsBlankOnlyLine(const std::string& line) {
     return true;
 }
 
-//落到下一行时用的列:全是空格的行按空行处理,停在行首
-std::size_t FirstWordColumn(const std::string& line) {
-    return IsBlankOnlyLine(line) ? 0 : FirstNonBlankColumn(line);
+//w/e落到下一行:空行是停点,全是空格的行要跳过
+bool NextLineWordPosition(const Buffer& buffer, std::size_t row, Position& result) {
+    for (std::size_t next = row + 1; next < buffer.GetLineCount(); ++next) {
+        const std::string& line = buffer.GetLineAt(next);
+        if (line.empty()) {
+            result = Position{next, 0};
+            return true;
+        }
+        if (IsBlankOnlyLine(line)) {
+            continue;
+        }
+        result = Position{next, FirstNonBlankColumn(line)};
+        return true;
+    }
+    return false;
 }
 
 //向前跳过连续的空白,跨行时同样生效
@@ -105,8 +117,9 @@ Position SkipBlanksBackward(const Buffer& buffer, Position position) {
 Position StepWordForward(const Buffer& buffer, Position position, bool big) {
     const std::string& line = buffer.GetLineAt(position.row_);
     if (line.empty()) {
-        if (position.row_ + 1 < buffer.GetLineCount()) {
-            return {position.row_ + 1, FirstWordColumn(buffer.GetLineAt(position.row_ + 1))};
+        Position next_position;
+        if (NextLineWordPosition(buffer, position.row_, next_position)) {
+            return next_position;
         }
         return position;
     }
@@ -122,8 +135,9 @@ Position StepWordForward(const Buffer& buffer, Position position, bool big) {
         if (column < line.size()) {
             return {position.row_, column};
         }
-        if (position.row_ + 1 < buffer.GetLineCount()) {
-            return {position.row_ + 1, FirstWordColumn(buffer.GetLineAt(position.row_ + 1))};
+        Position next_position;
+        if (NextLineWordPosition(buffer, position.row_, next_position)) {
+            return next_position;
         }
         //文件末尾:Vim的w会停在最后一个字符上
         if (!line.empty() && position.column_ != line.size() - 1) {
@@ -144,8 +158,9 @@ Position StepWordForward(const Buffer& buffer, Position position, bool big) {
     if (column < line.size()) {
         return {position.row_, column};
     }
-    if (position.row_ + 1 < buffer.GetLineCount()) {
-        return {position.row_ + 1, FirstWordColumn(buffer.GetLineAt(position.row_ + 1))};
+    Position next_position;
+    if (NextLineWordPosition(buffer, position.row_, next_position)) {
+        return next_position;
     }
     //文件末尾:停在最后一个字符上,w才有“走到词尾”的效果
     if (position.column_ != line.size() - 1) {
@@ -162,12 +177,14 @@ Position StepWordEnd(const Buffer& buffer, Position position, bool big) {
 
     while (true) {
         const std::string& line = buffer.GetLineAt(current.row_);
-        if (line.empty()) {
-            return current;
-        }
-        //全是空白的行按空行处理,停在行首
-        if (IsBlankOnlyLine(line)) {
-            return {current.row_, 0};
+        if (line.empty() || IsBlankOnlyLine(line)) {
+            //e不把空行/全空格行当停点,继续向下一行找词尾
+            const Position next = StepCharForward(buffer, current);
+            if (SamePosition(next, current)) {
+                return current;
+            }
+            current = next;
+            continue;
         }
         if (current.column_ >= line.size()) {
             current.column_ = line.size() - 1;

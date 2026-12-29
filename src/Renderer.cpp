@@ -27,11 +27,25 @@ std::string CursorSequence(std::size_t row, std::size_t column) {
     return "\x1b[" + std::to_string(row) + ';' + std::to_string(column) + 'H';
 }
 
-//可视模式的一行:把选区覆盖的显示列用反显输出,行尾换行格和空行分隔格也要反显
+//可视模式的一行:Vim的Visual是“前景0+背景248”,而且光标所在字符不涂色;
+//行尾换行格和空行分隔格也要涂色
 void AppendVisualLine(std::string& frame, const std::string& display, std::size_t left,
                       std::size_t width, std::size_t selected_begin, std::size_t selected_end,
-                      bool newline_selected) {
-    bool reverse = false;
+                      bool newline_selected, std::size_t cursor_begin, std::size_t cursor_end,
+                      bool cursor_is_newline) {
+    bool highlighted = false;
+    auto set_highlight = [&frame, &highlighted](bool want) {
+        if (want == highlighted) {
+            return;
+        }
+        if (want) {
+            frame += "\x1b[38;5;0m\x1b[48;5;248m";
+        } else {
+            frame += "\x1b[39m\x1b[49m";
+        }
+        highlighted = want;
+    };
+
     for (std::size_t screen_column = 0; screen_column < width; ++screen_column) {
         const std::size_t display_column = left + screen_column;
         const char value = display_column < display.size() ? display[display_column] : ' ';
@@ -39,15 +53,16 @@ void AppendVisualLine(std::string& frame, const std::string& display, std::size_
         if (newline_selected && display_column == display.size()) {
             selected = true;
         }
-        if (selected != reverse) {
-            frame += selected ? "\x1b[7m" : "\x1b[27m";
-            reverse = selected;
+        if (selected && cursor_is_newline && display_column == display.size()) {
+            selected = false;
         }
+        if (selected && display_column >= cursor_begin && display_column < cursor_end) {
+            selected = false;
+        }
+        set_highlight(selected);
         frame.push_back(value);
     }
-    if (reverse) {
-        frame += "\x1b[27m";
-    }
+    set_highlight(false);
     frame += "\x1b[K\r\n";
 }
 
@@ -76,12 +91,23 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
         std::swap(selection_begin, selection_end);
     }
 
+    bool nontext_colored = false;
     for (std::size_t screen_row = 0; screen_row < viewport.rows_; ++screen_row) {
        //这里是提示2中的部分
         std::size_t buffer_row = viewport.top_ + screen_row;
        if (buffer_row >= buffer.GetLineCount()) {
-            AppendClearedLine(frame, "~", width, true);
+            //Advanced要求缓冲区之外的填充行用亮蓝色(~),索引色12;
+            //连续~行共用颜色状态,Vim不会在每行末尾复位
+            if (!nontext_colored) {
+                frame += "\x1b[38;5;12m";
+                nontext_colored = true;
+            }
+            frame += "~\x1b[K\r\n";
         } else if (!visual) {
+            if (nontext_colored) {
+                frame += "\x1b[39m";
+                nontext_colored = false;
+            }
             std::string display_line = ExpandForDisplay(buffer.GetLineAt(buffer_row));
             std::string visible = "";
             if (viewport.left_ < display_line.size()) {
@@ -89,6 +115,10 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
             }
             AppendClearedLine(frame, visible, width, true);
         } else {
+            if (nontext_colored) {
+                frame += "\x1b[39m";
+                nontext_colored = false;
+            }
             //可视模式:算出这一行里被选中的字符区间(闭区间),再换算成显示列
             const std::string& line = buffer.GetLineAt(buffer_row);
             const std::string display_line = ExpandForDisplay(line);
@@ -133,9 +163,28 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
                 }
             }
 
+            //Vim不涂光标所在的那个字符:硬件光标盖住它
+            const Position cursor_position = window.GetCursor();
+            std::size_t cursor_begin = static_cast<std::size_t>(-1);
+            std::size_t cursor_end = 0;
+            bool cursor_is_newline = false;
+            if (buffer_row == cursor_position.row_) {
+                if (line_length == 0) {
+                    cursor_is_newline = true;
+                } else if (cursor_position.column_ < line_length) {
+                    cursor_begin = BufferColumnToRenderColumn(line, cursor_position.column_);
+                    cursor_end = BufferColumnToRenderColumn(line, cursor_position.column_ + 1);
+                }
+            }
+
             AppendVisualLine(frame, display_line, viewport.left_, width, selected_begin,
-                             selected_end, newline_selected);
+                             selected_end, newline_selected, cursor_begin, cursor_end,
+                             cursor_is_newline);
         }
+    }
+
+    if (nontext_colored) {
+        frame += "\x1b[39m";
     }
 
     std::string bottom;

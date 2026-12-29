@@ -298,6 +298,9 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
         case ':':
             action.kind_ = ActionKind::EnterCommandLine;
             break;
+        case 'r':
+            prefix_ = Prefix::Replace;
+            return {};
         case 'm':
             prefix_ = Prefix::Mark;
             return {};

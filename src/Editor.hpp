@@ -96,6 +96,8 @@ private:
     std::vector<KeyEvent> BuildReplayKeys(std::optional<std::size_t> count) const;
 
     void ShiftMarksForInsertedLines(std::size_t row, std::size_t count);
+    void AdjustMarksForSplit(std::size_t row, std::size_t column);
+    void AdjustMarksForJoin(std::size_t row, std::size_t joined_length);
 
     void BeginChange();
     void EndChange();
@@ -134,6 +136,7 @@ private:
     std::size_t suspend_change_depth_{0};       //. 连续重放时只产生一个撤销节点
     bool repeat_running_{false};
     bool suppress_record_{false};               //撤销/重做这类命令不更新“最后一次修改”
+    bool yank_absolute_motion_{false};          //ygg这类绝对motion的yank,光标按motion落点走
 
     std::vector<KeyEvent> insert_keys_{};       //插入模式中按下的键,用于插入计数重放
     std::size_t insert_count_{1};
