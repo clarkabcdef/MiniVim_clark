@@ -65,6 +65,28 @@ enum class OperatorKind {
     ShiftRight,
 };
 
+//文本对象:inner/around + word/WORD/括号/引号
+enum class TextObjectKind {
+    InnerWord,
+    AroundWord,
+    InnerBigWord,
+    AroundBigWord,
+    InnerParen,
+    AroundParen,
+    InnerBracket,
+    AroundBracket,
+    InnerBrace,
+    AroundBrace,
+    InnerAngle,
+    AroundAngle,
+    InnerDoubleQuote,
+    AroundDoubleQuote,
+    InnerSingleQuote,
+    AroundSingleQuote,
+    InnerBacktick,
+    AroundBacktick,
+};
+
 //EditorAction是在NormalMode下我们的Editor真正收到的指令
 //Basic里它只有kind_和motion_;Advanced补齐了计数、操作符、附加字符和寄存器
 struct EditorAction {
@@ -74,6 +96,7 @@ struct EditorAction {
     std::optional<std::size_t> count_{};      //用户输入的计数,nullopt表示没输入
     std::optional<char> character_{};         //r的目标字符、m/`的标记名
     std::optional<char> register_{};          //"a 指定的寄存器
+    std::optional<TextObjectKind> textobject_{}; //文本对象(diw/ci(等)
 };
 
 
@@ -102,6 +125,7 @@ private:
         GotoMark,// `
         Replace, // r
         Register,// "
+        TextObject, // i/a(操作符后)
     };
 
     EditorAction WithMotion(Motion motion);
@@ -115,6 +139,7 @@ private:
     Prefix prefix_{Prefix::None};
     std::optional<char> pending_register_;
     std::optional<OperatorKind> pending_operator_;
+    bool textobject_inner_{false};
     bool visual_{false};
 };
 

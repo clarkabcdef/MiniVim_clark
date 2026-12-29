@@ -63,6 +63,37 @@ bool IsMarkCharacter(char value) {
     return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z');
 }
 
+std::optional<TextObjectKind> TextObjectForKey(char value, bool inner) {
+    switch (value) {
+    case 'w':
+        return inner ? TextObjectKind::InnerWord : TextObjectKind::AroundWord;
+    case 'W':
+        return inner ? TextObjectKind::InnerBigWord : TextObjectKind::AroundBigWord;
+    case '(':
+    case ')':
+    case 'b':
+        return inner ? TextObjectKind::InnerParen : TextObjectKind::AroundParen;
+    case '[':
+    case ']':
+        return inner ? TextObjectKind::InnerBracket : TextObjectKind::AroundBracket;
+    case '{':
+    case '}':
+    case 'B':
+        return inner ? TextObjectKind::InnerBrace : TextObjectKind::AroundBrace;
+    case '<':
+    case '>':
+        return inner ? TextObjectKind::InnerAngle : TextObjectKind::AroundAngle;
+    case '"':
+        return inner ? TextObjectKind::InnerDoubleQuote : TextObjectKind::AroundDoubleQuote;
+    case '\'':
+        return inner ? TextObjectKind::InnerSingleQuote : TextObjectKind::AroundSingleQuote;
+    case '`':
+        return inner ? TextObjectKind::InnerBacktick : TextObjectKind::AroundBacktick;
+    default:
+        return std::nullopt;
+    }
+}
+
 } // namespace
 
 EditorAction NormalModeParser::Feed(KeyEvent key) {
@@ -135,6 +166,19 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
             action.count_ = TakeCount();
             action.register_ = TakeRegister();
             return action;
+        }
+        ClearTransient();
+        return {};
+    }
+    if (prefix_ == Prefix::TextObject) {
+        prefix_ = Prefix::None;
+        if (key.code_ == KeyCode::Character && pending_operator_.has_value()) {
+            if (const auto kind = TextObjectForKey(key.value_, textobject_inner_)) {
+                const EditorAction action = WithOperation(*pending_operator_, std::nullopt);
+                EditorAction result = action;
+                result.textobject_ = kind;
+                return result;
+            }
         }
         ClearTransient();
         return {};
@@ -243,6 +287,11 @@ EditorAction NormalModeParser::Feed(KeyEvent key) {
         if (pending_operator_.has_value()) {
             if (value == 'g') {
                 prefix_ = Prefix::G;
+                return {};
+            }
+            if (value == 'i' || value == 'a') {
+                textobject_inner_ = value == 'i';
+                prefix_ = Prefix::TextObject;
                 return {};
             }
             if (const auto motion = MotionForKey(value)) {

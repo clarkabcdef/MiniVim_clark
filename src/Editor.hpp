@@ -84,6 +84,7 @@ private:
     void ApplyOperatorToRange(OperatorKind operation, const TextRange& range, std::optional<char> reg);
     TextRange RangeForMotion(const EditorAction& action);
     TextRange RangeForVisual(std::size_t count);
+    TextRange RangeForTextObject(TextObjectKind kind, std::size_t count);
     RegisterContent ExtractRange(const TextRange& range) const;
     void PlaceCursor(Position position);
 
@@ -149,6 +150,7 @@ private:
     bool repeat_running_{false};
     bool suppress_record_{false};               //撤销/重做这类命令不更新“最后一次修改”
     bool yank_absolute_motion_{false};          //ygg这类绝对motion的yank,光标按motion落点走
+    bool textobject_invalid_{false};            //文本对象找不到/空内含块时整条命令失败
 
     std::vector<KeyEvent> insert_keys_{};       //插入模式中按下的键,用于插入计数重放
     std::size_t insert_count_{1};

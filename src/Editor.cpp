@@ -664,13 +664,354 @@ void Editor::ApplyOperator(const EditorAction& action) {
     }
     const OperatorKind operation = *action.operation_;
     TextRange range;
-    if (mode_ == Mode::Visual) {
+    if (action.textobject_.has_value()) {
+        textobject_invalid_ = false;
+        range = RangeForTextObject(*action.textobject_, action.count_.value_or(1));
+        if (textobject_invalid_) {
+            return;
+        }
+        const bool empty = range.linewise_
+                               ? range.end_.row_ <= range.begin_.row_
+                               : (range.begin_.row_ == range.end_.row_ &&
+                                  range.begin_.column_ >= range.end_.column_);
+        if (empty && operation == OperatorKind::Change) {
+            //空的文本对象执行 c:按空 Change 规则进入插入模式
+            BeginChange();
+            pending_undo_cursor_ = window_.GetCursor();
+            mode_ = Mode::Insert;
+            message_.clear();
+            insert_keys_.clear();
+            insert_kind_ = ActionKind::InsertBefore;
+            insert_count_ = 1;
+            insert_change_base_ = buffer_.GetChangeCount();
+            window_.SetCursor(buffer_, window_.GetCursor(), true);
+            return;
+        }
+    } else if (mode_ == Mode::Visual) {
         range = RangeForVisual(action.count_.value_or(1));
         LeaveVisual();
     } else {
         range = RangeForMotion(action);
     }
     ApplyOperatorToRange(operation, range, action.register_);
+}
+
+TextRange Editor::RangeForTextObject(TextObjectKind kind, std::size_t count) {
+    const Position cursor = window_.GetCursor();
+    auto make_range = [](Position begin, Position end) {
+        TextRange range;
+        range.begin_ = begin;
+        range.end_ = end;
+        range.linewise_ = false;
+        return range;
+    };
+    auto fail = [this, cursor]() {
+        textobject_invalid_ = true;
+        TextRange range;
+        range.begin_ = cursor;
+        range.end_ = cursor;
+        range.linewise_ = false;
+        return range;
+    };
+    auto step_back = [this](Position position) {
+        if (position.column_ > 0) {
+            --position.column_;
+            return position;
+        }
+        if (position.row_ > 0) {
+            --position.row_;
+            const std::string& line = buffer_.GetLineAt(position.row_);
+            position.column_ = line.empty() ? 0 : line.size() - 1;
+        }
+        return position;
+    };
+    auto step_forward = [this](Position position) {
+        const std::string& line = buffer_.GetLineAt(position.row_);
+        if (position.column_ + 1 < line.size()) {
+            ++position.column_;
+            return position;
+        }
+        if (position.row_ + 1 < buffer_.GetLineCount()) {
+            ++position.row_;
+            position.column_ = 0;
+        }
+        return position;
+    };
+    auto char_at = [this](Position position) {
+        const std::string& line = buffer_.GetLineAt(position.row_);
+        return position.column_ < line.size() ? line[position.column_] : '\0';
+    };
+    auto same = [](Position a, Position b) {
+        return a.row_ == b.row_ && a.column_ == b.column_;
+    };
+
+    // ---------- word / WORD ----------
+    const bool is_word_object = kind == TextObjectKind::InnerWord ||
+                                kind == TextObjectKind::AroundWord ||
+                                kind == TextObjectKind::InnerBigWord ||
+                                kind == TextObjectKind::AroundBigWord;
+    if (is_word_object) {
+        const bool inner = kind == TextObjectKind::InnerWord ||
+                           kind == TextObjectKind::InnerBigWord;
+        const bool big = kind == TextObjectKind::InnerBigWord ||
+                         kind == TextObjectKind::AroundBigWord;
+        const std::string& line = buffer_.GetLineAt(cursor.row_);
+        if (line.empty()) {
+            return make_range(cursor, cursor);
+        }
+        std::size_t column = std::min(cursor.column_, line.size() - 1);
+        auto word_class = [big](char value) {
+            if (value == ' ' || value == '\t') {
+                return -1;
+            }
+            if (big) {
+                return 0;
+            }
+            const unsigned char byte = static_cast<unsigned char>(value);
+            return (std::isalnum(byte) != 0 || value == '_') ? 0 : 1;
+        };
+
+        const int cls = word_class(line[column]);
+        std::size_t start = column;
+        std::size_t end = column;
+        while (start > 0 && word_class(line[start - 1]) == cls) {
+            --start;
+        }
+        while (end + 1 < line.size() && word_class(line[end + 1]) == cls) {
+            ++end;
+        }
+
+        if (cls >= 0) {
+            std::size_t remaining = count > 0 ? count - 1 : 0;
+            while (remaining > 0) {
+                std::size_t next = end + 1;
+                while (next < line.size() && word_class(line[next]) < 0) {
+                    ++next;
+                }
+                if (next >= line.size()) {
+                    break;
+                }
+                const int next_class = word_class(line[next]);
+                std::size_t next_end = next;
+                while (next_end + 1 < line.size() && word_class(line[next_end + 1]) == next_class) {
+                    ++next_end;
+                }
+                end = next_end;
+                --remaining;
+            }
+            if (!inner) {
+                std::size_t next = end + 1;
+                while (next < line.size() && word_class(line[next]) < 0) {
+                    ++next;
+                }
+                if (next > end + 1) {
+                    end = next - 1;
+                } else {
+                    std::size_t before = start;
+                    while (before > 0 && word_class(line[before - 1]) < 0) {
+                        --before;
+                    }
+                    start = before;
+                }
+            }
+        } else {
+            //光标在空白上:iw选这段空白,aw再带上后面的word
+            if (!inner) {
+                std::size_t next = end + 1;
+                while (next < line.size() && word_class(line[next]) < 0) {
+                    ++next;
+                }
+                if (next < line.size()) {
+                    const int next_class = word_class(line[next]);
+                    std::size_t next_end = next;
+                    while (next_end + 1 < line.size() &&
+                           word_class(line[next_end + 1]) == next_class) {
+                        ++next_end;
+                    }
+                    end = next_end;
+                }
+            }
+        }
+        return make_range(Position{cursor.row_, start}, Position{cursor.row_, end + 1});
+    }
+
+    // ---------- 括号 ----------
+    char open = '\0';
+    char close = '\0';
+    switch (kind) {
+    case TextObjectKind::InnerParen:
+    case TextObjectKind::AroundParen:
+        open = '(';
+        close = ')';
+        break;
+    case TextObjectKind::InnerBracket:
+    case TextObjectKind::AroundBracket:
+        open = '[';
+        close = ']';
+        break;
+    case TextObjectKind::InnerBrace:
+    case TextObjectKind::AroundBrace:
+        open = '{';
+        close = '}';
+        break;
+    case TextObjectKind::InnerAngle:
+    case TextObjectKind::AroundAngle:
+        open = '<';
+        close = '>';
+        break;
+    default:
+        break;
+    }
+    if (open != '\0') {
+        const bool inner = kind == TextObjectKind::InnerParen ||
+                           kind == TextObjectKind::InnerBracket ||
+                           kind == TextObjectKind::InnerBrace ||
+                           kind == TextObjectKind::InnerAngle;
+        std::size_t need = count == 0 ? 1 : count;
+
+        Position position = cursor;
+        int depth = 0;
+        Position open_position{};
+        bool found_open = false;
+        while (true) {
+            const char value = char_at(position);
+            if (value == close) {
+                ++depth;
+            } else if (value == open) {
+                if (depth == 0) {
+                    if (need == 1) {
+                        open_position = position;
+                        found_open = true;
+                        break;
+                    }
+                    --need;
+                } else {
+                    --depth;
+                }
+            }
+            const Position previous = step_back(position);
+            if (same(previous, position)) {
+                break;
+            }
+            position = previous;
+        }
+        if (!found_open) {
+            //不在任何块内:向后找下一个open
+            Position scan = cursor;
+            while (true) {
+                if (char_at(scan) == open) {
+                    open_position = scan;
+                    found_open = true;
+                    break;
+                }
+                const Position next = step_forward(scan);
+                if (same(next, scan)) {
+                    break;
+                }
+                scan = next;
+            }
+        }
+        if (!found_open) {
+            return fail();
+        }
+
+        Position close_position{};
+        bool found_close = false;
+        depth = 0;
+        Position scan = step_forward(open_position);
+        while (true) {
+            const char value = char_at(scan);
+            if (value == open) {
+                ++depth;
+            } else if (value == close) {
+                if (depth == 0) {
+                    close_position = scan;
+                    found_close = true;
+                    break;
+                }
+                --depth;
+            }
+            const Position next = step_forward(scan);
+            if (same(next, scan)) {
+                break;
+            }
+            scan = next;
+        }
+        if (!found_close) {
+            return fail();
+        }
+
+        const Position inner_begin{open_position.row_, open_position.column_ + 1};
+        if (inner_begin.row_ == close_position.row_ &&
+            inner_begin.column_ >= close_position.column_) {
+            return fail(); //空内含块()
+        }
+        if (inner) {
+            return make_range(inner_begin, close_position);
+        }
+        return make_range(open_position,
+                          Position{close_position.row_, close_position.column_ + 1});
+    }
+
+    // ---------- 引号 ----------
+    char quote = '\0';
+    bool quote_inner = false;
+    switch (kind) {
+    case TextObjectKind::InnerDoubleQuote:
+        quote = '"';
+        quote_inner = true;
+        break;
+    case TextObjectKind::AroundDoubleQuote:
+        quote = '"';
+        break;
+    case TextObjectKind::InnerSingleQuote:
+        quote = '\'';
+        quote_inner = true;
+        break;
+    case TextObjectKind::AroundSingleQuote:
+        quote = '\'';
+        break;
+    case TextObjectKind::InnerBacktick:
+        quote = '`';
+        quote_inner = true;
+        break;
+    case TextObjectKind::AroundBacktick:
+        quote = '`';
+        break;
+    default:
+        break;
+    }
+    if (quote != '\0') {
+        const std::string& line = buffer_.GetLineAt(cursor.row_);
+        std::vector<std::size_t> quotes;
+        for (std::size_t index = 0; index < line.size(); ++index) {
+            if (line[index] == quote) {
+                quotes.push_back(index);
+            }
+        }
+        std::size_t open_column = 0;
+        std::size_t close_column = 0;
+        bool found = false;
+        for (std::size_t index = 0; index + 1 < quotes.size(); index += 2) {
+            if (cursor.column_ >= quotes[index] && cursor.column_ <= quotes[index + 1]) {
+                open_column = quotes[index];
+                close_column = quotes[index + 1];
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return fail();
+        }
+        if (quote_inner) {
+            return make_range(Position{cursor.row_, open_column + 1},
+                              Position{cursor.row_, close_column});
+        }
+        return make_range(Position{cursor.row_, open_column},
+                          Position{cursor.row_, close_column + 1});
+    }
+
+    return fail();
 }
 
 TextRange Editor::RangeForMotion(const EditorAction& action) {
