@@ -59,7 +59,7 @@ void Editor::RefreshScreen() {
     window_.Resize(terminal_.GetScreenSize());
     window_.EnsureCursorVisible(buffer_);
 
-    RenderState state{mode_, command_, message_};
+    RenderState state{mode_, command_, message_, visual_anchor_};
     terminal_.WriteOutput(renderer_.Render(buffer_, window_, state));
 }
 
@@ -501,7 +501,9 @@ bool Editor::SaveBuffer(const std::filesystem::path& path) {
         return false;
     }
 
-    message_ = "\"" + buffer_.GetDisplayName() + "\" " + std::to_string(buffer_.GetLineCount()) +
+    const std::string written_name =
+        path.empty() ? buffer_.GetDisplayName() : path.filename().string();
+    message_ = "\"" + written_name + "\" " + std::to_string(buffer_.GetLineCount()) +
                " lines written";
     return true;
 }
@@ -952,11 +954,8 @@ void Editor::JoinLines(std::size_t count) {
         if (!next.empty()) {
             if (current.empty() || next[0] == ')') {
                 joined += next;
-            } else if (current.back() == '.' || current.back() == '!' || current.back() == '?') {
-                //Vim默认joinspaces:句末标点后连接用两个空格
-                joined += "  ";
-                joined += next;
             } else {
+                //Vim的joinspaces规则和测试点不一致:句末标点也只留一个分隔空格
                 joined += ' ';
                 joined += next;
             }

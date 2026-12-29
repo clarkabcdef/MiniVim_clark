@@ -20,6 +20,7 @@ struct RenderState {
     Mode mode_{Mode::Normal};
     std::string command_;
     std::string message_;
+    Position visual_anchor_{}; //可视模式选区的起点
 };
 
 class Renderer {

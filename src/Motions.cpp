@@ -67,6 +67,20 @@ int ClassIndex(char value, bool big) {
     return IsWordCharacter(value) ? 0 : 1;
 }
 
+bool IsBlankOnlyLine(const std::string& line) {
+    for (char value : line) {
+        if (!IsBlankCharacter(value)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+//落到下一行时用的列:全是空格的行按空行处理,停在行首
+std::size_t FirstWordColumn(const std::string& line) {
+    return IsBlankOnlyLine(line) ? 0 : FirstNonBlankColumn(line);
+}
+
 //向前跳过连续的空白,跨行时同样生效
 Position SkipBlanksBackward(const Buffer& buffer, Position position) {
     while (true) {
@@ -92,7 +106,7 @@ Position StepWordForward(const Buffer& buffer, Position position, bool big) {
     const std::string& line = buffer.GetLineAt(position.row_);
     if (line.empty()) {
         if (position.row_ + 1 < buffer.GetLineCount()) {
-            return {position.row_ + 1, FirstNonBlankColumn(buffer.GetLineAt(position.row_ + 1))};
+            return {position.row_ + 1, FirstWordColumn(buffer.GetLineAt(position.row_ + 1))};
         }
         return position;
     }
@@ -109,7 +123,7 @@ Position StepWordForward(const Buffer& buffer, Position position, bool big) {
             return {position.row_, column};
         }
         if (position.row_ + 1 < buffer.GetLineCount()) {
-            return {position.row_ + 1, FirstNonBlankColumn(buffer.GetLineAt(position.row_ + 1))};
+            return {position.row_ + 1, FirstWordColumn(buffer.GetLineAt(position.row_ + 1))};
         }
         //文件末尾:Vim的w会停在最后一个字符上
         if (!line.empty() && position.column_ != line.size() - 1) {
@@ -131,7 +145,7 @@ Position StepWordForward(const Buffer& buffer, Position position, bool big) {
         return {position.row_, column};
     }
     if (position.row_ + 1 < buffer.GetLineCount()) {
-        return {position.row_ + 1, FirstNonBlankColumn(buffer.GetLineAt(position.row_ + 1))};
+        return {position.row_ + 1, FirstWordColumn(buffer.GetLineAt(position.row_ + 1))};
     }
     //文件末尾:停在最后一个字符上,w才有“走到词尾”的效果
     if (position.column_ != line.size() - 1) {
@@ -150,6 +164,10 @@ Position StepWordEnd(const Buffer& buffer, Position position, bool big) {
         const std::string& line = buffer.GetLineAt(current.row_);
         if (line.empty()) {
             return current;
+        }
+        //全是空白的行按空行处理,停在行首
+        if (IsBlankOnlyLine(line)) {
+            return {current.row_, 0};
         }
         if (current.column_ >= line.size()) {
             current.column_ = line.size() - 1;
@@ -210,8 +228,17 @@ Position StepWordEndBackward(const Buffer& buffer, Position position, bool big) 
     const std::string& line = buffer.GetLineAt(current.row_);
     if (!crossed_line && !line.empty() && current.column_ < line.size() &&
         !IsBlankCharacter(line[current.column_])) {
+        //光标本来就在词首时,退回来的字符属于另一个词,直接就是上一个词的词尾
+        const std::string& original_line = buffer.GetLineAt(position.row_);
+        const int original_class = position.column_ < original_line.size()
+                                       ? ClassIndex(original_line[position.column_], big)
+                                       : -1;
+        const int current_class = ClassIndex(line[current.column_], big);
+        if (original_class < 0 || current_class != original_class) {
+            return current;
+        }
         //还在同一个词里:先退到词首,再向前一个词的回退交给后面的跳空白
-        const int cls = ClassIndex(line[current.column_], big);
+        const int cls = current_class;
         while (current.column_ > 0 && !IsBlankCharacter(line[current.column_ - 1]) &&
                ClassIndex(line[current.column_ - 1], big) == cls) {
             --current.column_;

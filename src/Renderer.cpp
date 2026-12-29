@@ -1,6 +1,7 @@
 #include "Renderer.hpp"
 
 #include <algorithm>
+#include <utility>
 
 #include "TextLayout.hpp"
 
@@ -26,6 +27,30 @@ std::string CursorSequence(std::size_t row, std::size_t column) {
     return "\x1b[" + std::to_string(row) + ';' + std::to_string(column) + 'H';
 }
 
+//可视模式的一行:把选区覆盖的显示列用反显输出,行尾换行格和空行分隔格也要反显
+void AppendVisualLine(std::string& frame, const std::string& display, std::size_t left,
+                      std::size_t width, std::size_t selected_begin, std::size_t selected_end,
+                      bool newline_selected) {
+    bool reverse = false;
+    for (std::size_t screen_column = 0; screen_column < width; ++screen_column) {
+        const std::size_t display_column = left + screen_column;
+        const char value = display_column < display.size() ? display[display_column] : ' ';
+        bool selected = display_column >= selected_begin && display_column < selected_end;
+        if (newline_selected && display_column == display.size()) {
+            selected = true;
+        }
+        if (selected != reverse) {
+            frame += selected ? "\x1b[7m" : "\x1b[27m";
+            reverse = selected;
+        }
+        frame.push_back(value);
+    }
+    if (reverse) {
+        frame += "\x1b[27m";
+    }
+    frame += "\x1b[K\r\n";
+}
+
 }
 
 std::string Renderer::Render(const Buffer& buffer, const Window& window, const RenderState& state) const {
@@ -42,18 +67,74 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
     frame += "\x1b[?25l";
     frame += "\x1b[H";
 
+    const bool visual = state.mode_ == Mode::Visual;
+    Position selection_begin = state.visual_anchor_;
+    Position selection_end = window.GetCursor();
+    if (selection_end.row_ < selection_begin.row_ ||
+        (selection_end.row_ == selection_begin.row_ &&
+         selection_end.column_ < selection_begin.column_)) {
+        std::swap(selection_begin, selection_end);
+    }
+
     for (std::size_t screen_row = 0; screen_row < viewport.rows_; ++screen_row) {
        //这里是提示2中的部分
         std::size_t buffer_row = viewport.top_ + screen_row;
        if (buffer_row >= buffer.GetLineCount()) {
             AppendClearedLine(frame, "~", width, true);
-        } else {
+        } else if (!visual) {
             std::string display_line = ExpandForDisplay(buffer.GetLineAt(buffer_row));
             std::string visible = "";
             if (viewport.left_ < display_line.size()) {
                 visible = display_line.substr(viewport.left_, width);
             }
             AppendClearedLine(frame, visible, width, true);
+        } else {
+            //可视模式:算出这一行里被选中的字符区间(闭区间),再换算成显示列
+            const std::string& line = buffer.GetLineAt(buffer_row);
+            const std::string display_line = ExpandForDisplay(line);
+            const std::size_t line_length = line.size();
+            const bool row_in_selection =
+                buffer_row >= selection_begin.row_ && buffer_row <= selection_end.row_;
+
+            std::size_t first_column = 0;
+            std::size_t last_column = 0;
+            bool any_character = false;
+            if (row_in_selection) {
+                if (selection_begin.row_ == selection_end.row_) {
+                    first_column = selection_begin.column_;
+                    last_column = selection_end.column_;
+                } else if (buffer_row == selection_begin.row_) {
+                    first_column = selection_begin.column_;
+                    last_column = line_length == 0 ? 0 : line_length - 1;
+                } else if (buffer_row == selection_end.row_) {
+                    first_column = 0;
+                    last_column = selection_end.column_;
+                } else {
+                    first_column = 0;
+                    last_column = line_length == 0 ? 0 : line_length - 1;
+                }
+                if (line_length > 0) {
+                    first_column = std::min(first_column, line_length - 1);
+                    last_column = std::min(last_column, line_length - 1);
+                    any_character = true;
+                }
+            }
+
+            const std::size_t selected_begin =
+                any_character ? BufferColumnToRenderColumn(line, first_column) : 0;
+            const std::size_t selected_end =
+                any_character ? BufferColumnToRenderColumn(line, last_column + 1) : 0;
+            bool newline_selected = false;
+            if (row_in_selection) {
+                if (buffer_row < selection_end.row_) {
+                    newline_selected = true; //选区延续到下一行,行尾换行格也选中
+                } else if (line_length == 0) {
+                    newline_selected = true; //空行用它的分隔格表示
+                }
+            }
+
+            AppendVisualLine(frame, display_line, viewport.left_, width, selected_begin,
+                             selected_end, newline_selected);
         }
     }
 
