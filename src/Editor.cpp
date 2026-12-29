@@ -599,12 +599,30 @@ TextRange Editor::RangeForMotion(const EditorAction& action) {
 
     //%在本行找不到括号时什么也不做,不能退化成“删除当前字符”
     if (motion == Motion::MatchBracket && target.row_ == from.row_ &&
-        target.column_ == from.column_) {
+        target.column_ == from.column_ && !action.count_.has_value()) {
         TextRange empty;
         empty.begin_ = from;
         empty.end_ = from;
         empty.linewise_ = false;
         return empty;
+    }
+
+    //{count}% 作为operator的motion是linewise;count越界则整条命令失败
+    if (motion == Motion::MatchBracket && action.count_.has_value()) {
+        if (*action.count_ < 1 || *action.count_ > 100) {
+            TextRange empty;
+            empty.begin_ = from;
+            empty.end_ = from;
+            empty.linewise_ = true;
+            return empty;
+        }
+        TextRange range;
+        const std::size_t first = std::min(from.row_, target.row_);
+        const std::size_t last = std::max(from.row_, target.row_);
+        range.begin_ = Position{first, 0};
+        range.end_ = Position{last + 1, 0};
+        range.linewise_ = true;
+        return range;
     }
 
     if (type == MotionType::Linewise) {

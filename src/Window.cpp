@@ -31,9 +31,16 @@ void Window::ApplyMotion(const Buffer& buffer, Motion motion, std::optional<std:
         return;
     }
 
-    //{count}$ 在最后几行上行数不够时,Vim整条移动失败,光标和curswant都不变
+    //{count}% 的count必须在1~100之间,否则整条命令失败
+    if (motion == Motion::MatchBracket && count.has_value() &&
+        (*count < 1 || *count > 100)) {
+        return;
+    }
+
+    //已经在最后一行时,count>1的$失败,但curswant仍设为极大值
     if (motion == Motion::LineEnd && count.has_value() && *count > 1 &&
-        *count > buffer.GetLineCount() - cursor_.row_) {
+        cursor_.row_ + 1 == buffer.GetLineCount()) {
+        desired_column_ = static_cast<std::size_t>(-1);
         return;
     }
 
